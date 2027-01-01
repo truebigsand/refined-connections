@@ -39,6 +39,8 @@ enum
 
 static guint signals[N_SIGNALS];
 
+static const guint rc_scale_values[] = { 0, 100, 125, 150, 175, 200, 250, 300 };
+
 static const gchar *
 rc_connect_dialog_text (GtkEditable *editable)
 {
@@ -225,12 +227,11 @@ rc_connect_dialog_new_for_edit (const RcConnection *connection)
   adw_switch_row_set_active (self->local_ime_switch,
                              g_strcmp0 (connection->input_mode, "local") == 0);
   {
-    static const guint values[] = { 0, 100, 125, 150, 175, 200, 250, 300 };
     guint selected = 0;
 
-    for (guint i = 1; i < G_N_ELEMENTS (values); i++)
+    for (guint i = 1; i < G_N_ELEMENTS (rc_scale_values); i++)
       {
-        if (values[i] == connection->scale_percent)
+        if (rc_scale_values[i] == connection->scale_percent)
           {
             selected = i;
             break;
@@ -364,17 +365,15 @@ rc_connect_dialog_scaling_index (RcConnectDialog *self)
 {
   guint selected = adw_combo_row_get_selected (self->scaling_row);
 
-  return selected <= 4 ? selected : 0;
+  return selected < G_N_ELEMENTS (rc_scale_values) ? selected : 0;
 }
 
 guint
 rc_connect_dialog_get_scale_percent (RcConnectDialog *self)
 {
-  static const guint values[] = { 0, 100, 125, 150, 175, 200, 250, 300 };
-
   g_return_val_if_fail (RC_IS_CONNECT_DIALOG (self), 0);
 
-  return values[rc_connect_dialog_scaling_index (self)];
+  return rc_scale_values[rc_connect_dialog_scaling_index (self)];
 }
 
 void

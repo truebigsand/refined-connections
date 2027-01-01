@@ -193,3 +193,11 @@ X11 后端减 8，Wayland 下把 evdev+8 直接查扫描码表，导致所有键
 会退出全屏并回到连接列表首页；标题栏菜单在会话中为“连接设置”、回到首页恢复为
 “从 gnome-connections 导入”。自动验证通过：window_visible=1、session_view=no、
 visible_stack_page=list、fullscreen=0；菜单文案随状态切换；meson test 4/4。
+
+## 2027-01-02 · 修复：缩放配置未保存
+
+根因：`rc_connect_dialog_scaling_index()` 仍按旧 5 项下拉判断 `selected <= 4`，
+新下拉 8 项（自动/100/125/150/175/200/250/300）中 200%/250%/300%（索引 5–7）
+被归零为“自动”，保存后即丢失。改为与选项数组长度一致的边界判断并统一常量表；
+新增覆盖全部 8 档的对话框回读单测与 scale-percent=250 的存储往返单测。
+验证：meson test 4/4 通过。

@@ -4,6 +4,7 @@
 
 #include "rc-connect-dialog.h"
 #include "rc-window.h"
+#include "rc-connection.h"
 
 static void
 test_connect_dialog_template (void)
@@ -14,6 +15,25 @@ test_connect_dialog_template (void)
   g_assert_true (RC_IS_CONNECT_DIALOG (dialog));
   g_assert_cmpstr (rc_connect_dialog_get_host (dialog), ==, "");
   g_assert_cmpuint (rc_connect_dialog_get_port (dialog), ==, 3389);
+}
+
+static void
+test_scaling_selection_roundtrip (void)
+{
+  static const guint values[] = { 0, 100, 125, 150, 175, 200, 250, 300 };
+  g_autoptr (RcConnection) conn = rc_connection_new ();
+
+  conn->id = g_uuid_string_random ();
+  conn->host = g_strdup ("example.invalid");
+
+  for (gsize i = 0; i < G_N_ELEMENTS (values); i++)
+    {
+      g_autoptr (RcConnectDialog) dialog = NULL;
+
+      conn->scale_percent = values[i];
+      dialog = RC_CONNECT_DIALOG (g_object_ref_sink (rc_connect_dialog_new_for_edit (conn)));
+      g_assert_cmpuint (rc_connect_dialog_get_scale_percent (dialog), ==, values[i]);
+    }
 }
 
 static void
@@ -45,6 +65,7 @@ main (int argc, char **argv)
   adw_init ();
 
   g_test_add_func ("/ui/connect-dialog", test_connect_dialog_template);
+  g_test_add_func ("/ui/scaling-selection", test_scaling_selection_roundtrip);
   g_test_add_func ("/ui/main-window", test_main_window_template);
 
   return g_test_run ();

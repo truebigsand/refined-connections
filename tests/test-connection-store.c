@@ -31,7 +31,7 @@ test_roundtrip (void)
   conn->drive_path = g_strdup ("/tmp/share");
   g_free (conn->input_mode);
   conn->input_mode = g_strdup ("local");
-  conn->scale_percent = 150;
+  conn->scale_percent = 250;
 
   g_assert_true (rc_connection_store_save (store, conn, &error));
   g_assert_no_error (error);
@@ -54,7 +54,7 @@ test_roundtrip (void)
     g_assert_true (loaded->audio_input);
     g_assert_cmpstr (loaded->drive_path, ==, "/tmp/share");
     g_assert_cmpstr (loaded->input_mode, ==, "local");
-    g_assert_cmpuint (loaded->scale_percent, ==, 150);
+    g_assert_cmpuint (loaded->scale_percent, ==, 250);
 
     /* Update existing entry */
     g_free (loaded->name);
