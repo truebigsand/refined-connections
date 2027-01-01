@@ -1221,7 +1221,7 @@ rc_handle_command (RcRdpContext *rctx,
     case CMD_MOUSE_BUTTON:
       if (input != NULL)
         {
-          guint16 flags = PTR_FLAGS_MOVE;
+          guint16 flags = 0;
           guint16 button_flags;
 
           switch (cmd->u.button.button)
@@ -1249,6 +1249,9 @@ rc_handle_command (RcRdpContext *rctx,
           flags |= button_flags;
           if (cmd->u.button.down)
             flags |= PTR_FLAGS_DOWN;
+          /* Do not set PTR_FLAGS_MOVE on button events: the server ignores
+           * button transitions that also carry the move flag. Position is
+           * tracked by the preceding mouse-move events (same as wlfreerdp). */
           freerdp_input_send_mouse_event (input, flags, cmd->u.button.x, cmd->u.button.y);
         }
       break;

@@ -132,3 +132,11 @@
 最终验证：最大化重绘 CPU 增量约 1 个核·秒（原为 3.5+），突发后归零；帧内容正确；
 meson test 4/4 通过。可调环境变量：RC_RDP_NO_GFX=1、RC_RDP_GFX_H264=0、
 RC_RDP_GFX_PROGRESSIVE=0、RC_RDP_ENABLE_THREADS=1（诊断用）。
+
+## 2027-01-02 · 修复：鼠标点击无效
+
+根因：鼠标按键事件额外带了 `PTR_FLAGS_MOVE`（0x0800）标志，Windows 服务器会忽略
+这种同时带 MOVE 的按键切换，导致点击/拖动无效（鼠标移动与键盘正常）。修复为按键
+事件只带 `PTR_FLAGS_DOWN | PTR_FLAGS_BUTTONn`（与 FreeRDP 官方 Wayland 客户端一致），
+位置由移动事件维护。验证：探针向真实主机发送移动+点击（开始按钮/桌面图标），
+开始菜单成功弹出、图标悬停/选中正常；meson test 4/4 通过。

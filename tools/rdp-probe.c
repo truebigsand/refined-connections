@@ -68,6 +68,73 @@ probe_dump_cb (gpointer data)
   return G_SOURCE_REMOVE;
 }
 
+static guint env_uint (const char *name, guint fallback);
+
+static gboolean
+probe_mouse_move_cb (gpointer data)
+{
+  Probe *probe = data;
+
+  g_print ("PROBE: mouse move -> (355,695) frames_so_far=%u\n", probe->frame_count);
+  rc_rdp_engine_send_mouse_move (probe->engine,
+                                 (guint16) env_uint ("RC_RDP_MOUSE_X", 355),
+                                 (guint16) env_uint ("RC_RDP_MOUSE_Y", 695));
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean
+probe_mouse_down_cb (gpointer data)
+{
+  Probe *probe = data;
+
+  g_print ("PROBE: mouse button 1 down frames_so_far=%u\n", probe->frame_count);
+  rc_rdp_engine_send_mouse_button (probe->engine,
+                                   (guint16) env_uint ("RC_RDP_MOUSE_X", 355),
+                                   (guint16) env_uint ("RC_RDP_MOUSE_Y", 695), 1, TRUE);
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean
+probe_mouse_up_cb (gpointer data)
+{
+  Probe *probe = data;
+
+  g_print ("PROBE: mouse button 1 up frames_so_far=%u\n", probe->frame_count);
+  rc_rdp_engine_send_mouse_button (probe->engine,
+                                   (guint16) env_uint ("RC_RDP_MOUSE_X", 355),
+                                   (guint16) env_uint ("RC_RDP_MOUSE_Y", 695), 1, FALSE);
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean
+probe_mouse_report_cb (gpointer data)
+{
+  Probe *probe = data;
+
+  g_print ("PROBE: after click frames=%u\n", probe->frame_count);
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean
+probe_key_down_cb (gpointer data)
+{
+  Probe *probe = data;
+
+  g_print ("PROBE: key Win down\n");
+  rc_rdp_engine_send_key (probe->engine, 0x5b | 0x100, TRUE, FALSE);
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean
+probe_key_up_cb (gpointer data)
+{
+  Probe *probe = data;
+
+  g_print ("PROBE: key Win up\n");
+  rc_rdp_engine_send_key (probe->engine, 0x5b | 0x100, FALSE, FALSE);
+  return G_SOURCE_REMOVE;
+}
+
 static gboolean
 probe_clipboard_stage (gpointer data)
 {
@@ -243,6 +310,18 @@ probe_on_state (RcRdpEngine *engine,
   if (state == RC_RDP_ENGINE_STATE_CONNECTED && !probe->connected)
     {
       probe->connected = TRUE;
+      if (g_getenv ("RC_RDP_MOUSE_TEST") != NULL)
+        {
+          g_timeout_add (2000, probe_mouse_move_cb, probe);
+          g_timeout_add (2200, probe_mouse_down_cb, probe);
+          g_timeout_add (2400, probe_mouse_up_cb, probe);
+          g_timeout_add (4000, probe_mouse_report_cb, probe);
+        }
+      if (g_getenv ("RC_RDP_WINKEY_TEST") != NULL)
+        {
+          g_timeout_add (2600, probe_key_down_cb, probe);
+          g_timeout_add (2800, probe_key_up_cb, probe);
+        }
       if (g_getenv ("RC_RDP_DUMP_FRAME") != NULL)
         g_timeout_add_seconds (env_uint ("RC_RDP_DUMP_AT_SECONDS", 5), probe_dump_cb, probe);
       g_timeout_add (800, probe_clipboard_stage, probe);
