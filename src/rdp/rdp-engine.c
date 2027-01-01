@@ -401,8 +401,25 @@ rc_frame_idle (gpointer data)
   RcRdpEngine *self = data;
   GBytes *bytes = NULL;
   guint width, height, stride;
+  static gint64 stat_start = 0;
+  static guint stat_frames = 0;
 
   g_atomic_int_set (&self->frame_pending, 0);
+
+  if (g_getenv ("RC_RDP_FRAME_STATS") != NULL)
+    {
+      gint64 now = g_get_monotonic_time ();
+
+      if (stat_start == 0)
+        stat_start = now;
+      stat_frames++;
+      if (now - stat_start >= G_USEC_PER_SEC)
+        {
+          g_debug ("Frames emitted in last %.2fs: %u", (now - stat_start) / 1e6, stat_frames);
+          stat_start = now;
+          stat_frames = 0;
+        }
+    }
 
   g_mutex_lock (&self->frame_lock);
   width = self->frame_width;
@@ -857,40 +874,74 @@ rc_end_paint (rdpContext *context)
   RcRdpContext *rctx = (RcRdpContext *) context;
   RcRdpEngine *self = rctx->engine;
   rdpGdi *gdi = context->gdi;
-  gsize stride, size;
+  guint32 width, height, stride;
+  gsize size;
   gboolean resized;
-  gboolean invalid_null = FALSE;
+  gboolean invalid_null = TRUE;
+  gboolean dirty = FALSE;
+  gint rx = 0, ry = 0, rw = 0, rh = 0;
 
   if (self == NULL || gdi == NULL || gdi->primary_buffer == NULL ||
       gdi->width <= 0 || gdi->height <= 0)
     return TRUE;
 
+  width = (guint32) gdi->width;
+  height = (guint32) gdi->height;
   stride = gdi->stride;
-  size = stride * (gsize) gdi->height;
+  size = (gsize) stride * height;
 
   if (gdi->primary != NULL && gdi->primary->hdc != NULL &&
       gdi->primary->hdc->hwnd != NULL && gdi->primary->hdc->hwnd->invalid != NULL)
-    invalid_null = gdi->primary->hdc->hwnd->invalid->null;
+    {
+      HGDI_RGN invalid = gdi->primary->hdc->hwnd->invalid;
+
+      invalid_null = invalid->null;
+      if (!invalid_null)
+        {
+          rx = MAX (0, invalid->x);
+          ry = MAX (0, invalid->y);
+          rw = MIN (invalid->w, (gint) width - rx);
+          rh = MIN (invalid->h, (gint) height - ry);
+        }
+    }
 
   g_mutex_lock (&self->frame_lock);
-  resized = self->frame_width != (guint) gdi->width ||
-            self->frame_height != (guint) gdi->height ||
-            self->frame_stride != (guint) stride;
-  if (resized || !invalid_null)
+  resized = self->frame_width != width || self->frame_height != height ||
+            self->frame_stride != stride;
+  if (resized || self->frame_cap < size)
     {
       if (self->frame_cap < size)
         {
           self->frame_buf = g_realloc (self->frame_buf, size);
           self->frame_cap = size;
         }
-      memcpy (self->frame_buf, gdi->primary_buffer, size);
-      self->frame_width = (guint) gdi->width;
-      self->frame_height = (guint) gdi->height;
-      self->frame_stride = (guint) stride;
+      memset (self->frame_buf, 0, size);
+      self->frame_width = width;
+      self->frame_height = height;
+      self->frame_stride = stride;
+    }
+
+  if (!invalid_null && self->frame_buf != NULL)
+    {
+      if (rw > 0 && rh > 0)
+        {
+          for (gint row = 0; row < rh; row++)
+            {
+              const gsize off = (gsize) (ry + row) * stride + (gsize) rx * 4u;
+
+              memcpy (self->frame_buf + off, gdi->primary_buffer + off, (gsize) rw * 4u);
+            }
+          dirty = TRUE;
+        }
+      else
+        {
+          memcpy (self->frame_buf, gdi->primary_buffer, size);
+          dirty = TRUE;
+        }
     }
   g_mutex_unlock (&self->frame_lock);
 
-  if ((resized || !invalid_null) &&
+  if ((resized || dirty) &&
       g_atomic_int_compare_and_exchange (&self->frame_pending, 0, 1))
     g_main_context_invoke_full (self->main_ctx, G_PRIORITY_HIGH,
                                 rc_frame_idle, g_object_ref (self), g_object_unref);
@@ -1348,6 +1399,45 @@ rc_apply_settings (RcRdpEngine *self,
     return FALSE;
   if (!freerdp_settings_set_bool (settings, FreeRDP_DynamicResolutionUpdate, TRUE))
     return FALSE;
+
+  /* RDPGFX (RemoteFX Progressive / H.264) instead of legacy bitmap orders:
+   * dramatically faster and lighter over high-latency links. */
+  {
+    const gchar *no_gfx = g_getenv ("RC_RDP_NO_GFX");
+    gboolean use_gfx = !(no_gfx != NULL && g_strcmp0 (no_gfx, "1") == 0);
+    gboolean progressive = TRUE;
+    gboolean h264 = TRUE;
+    const gchar *v;
+
+    if ((v = g_getenv ("RC_RDP_GFX_PROGRESSIVE")) != NULL)
+      progressive = g_strcmp0 (v, "0") != 0;
+    if ((v = g_getenv ("RC_RDP_GFX_H264")) != NULL)
+      h264 = g_strcmp0 (v, "0") != 0;
+
+    if (use_gfx)
+      {
+        if (!freerdp_settings_set_bool (settings, FreeRDP_SupportGraphicsPipeline, TRUE))
+          return FALSE;
+        if (!freerdp_settings_set_bool (settings, FreeRDP_RemoteFxCodec, TRUE))
+          return FALSE;
+        if (!freerdp_settings_set_bool (settings, FreeRDP_GfxProgressive, progressive))
+          return FALSE;
+        if (!freerdp_settings_set_bool (settings, FreeRDP_GfxH264, h264))
+          return FALSE;
+        if (!freerdp_settings_set_bool (settings, FreeRDP_GfxSendQoeAck, TRUE))
+          return FALSE;
+      }
+    /* FreeRDP's multithreaded codec pool spawns dozens of threads that burn
+     * far more CPU than single-threaded decoding for screen content, causing
+     * visible stalls on large (HiDPI) desktops. Default to single-threaded. */
+    v = g_getenv ("RC_RDP_ENABLE_THREADS");
+    if (!(v != NULL && g_strcmp0 (v, "1") == 0))
+      {
+        if (!freerdp_settings_set_uint32 (settings, FreeRDP_ThreadingFlags,
+                                          THREADING_FLAGS_DISABLE_THREADS))
+          return FALSE;
+      }
+  }
   if (!freerdp_settings_set_bool (settings, FreeRDP_RedirectClipboard,
                                   options->redirect_clipboard))
     return FALSE;

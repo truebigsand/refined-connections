@@ -118,3 +118,17 @@
 - 主菜单新增“从 gnome-connections 导入”，可随时手动再导入（按 id/主机+端口去重）。
 - 验证（临时 XDG_CONFIG_HOME + 内存 GSettings，不改动真实用户数据）：首次运行
   `imported=2 credentials=2`；再次运行 `imported=0`；生成的 connections.ini 字段正确。
+
+## 2027-01-02 · 性能修复：渲染慢/卡死
+
+复现（真实窗口 + 真实主机，1200×764 → 最大化 3706×2088，Tailscale 中继）：
+- 原实现未启用 RDPGFX（FreeRDP 默认 SupportGraphicsPipeline=false），走旧 GDI
+  位图路径：持续 27–33 帧/秒整屏刷新，CPU 3.6s+，界面卡顿，输入无法测试。
+- 启用 RDPGFX（Progressive/RFX/H.264 + QoE 回执）后，但 FreeRDP 多线程解码池
+  在整屏重绘时拉起约 20 个线程，单次最大化突发 CPU 4.4s。
+- 对比测试：`THREADING_FLAGS_DISABLE_THREADS` 单线程解码 + GFX：同场景 CPU 总计
+  ~1.8s 后保持平稳；关 H.264 或关 Progressive 影响较小；回退 GDI 明显更差。
+- 帧捕获由每帧两次全屏拷贝改为仅拷贝 GDI 脏矩形到累积缓冲。
+最终验证：最大化重绘 CPU 增量约 1 个核·秒（原为 3.5+），突发后归零；帧内容正确；
+meson test 4/4 通过。可调环境变量：RC_RDP_NO_GFX=1、RC_RDP_GFX_H264=0、
+RC_RDP_GFX_PROGRESSIVE=0、RC_RDP_ENABLE_THREADS=1（诊断用）。
