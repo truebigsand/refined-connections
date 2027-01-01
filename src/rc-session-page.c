@@ -17,6 +17,7 @@ typedef struct
   GtkWidget *spinner;
   GtkWidget *button_row;
   GtkWidget *toolbar;
+  GtkWidget *fullscreen_button;
   gchar *title;
 
   gboolean use_all_monitors;
@@ -31,6 +32,7 @@ typedef struct
 } RcSessionPage;
 
 static void rc_session_page_teardown_multi (RcSessionPage *page);
+static void rc_session_page_update_fullscreen_button (RcSessionPage *page);
 
 static void
 rc_session_page_free (gpointer data)
@@ -177,8 +179,13 @@ rc_session_page_on_fullscreen_changed (GObject    *object,
   (void) object;
   (void) pspec;
 
-  if (page != NULL)
-    rc_session_page_update_multi (page);
+  if (page == NULL)
+    return;
+
+  rc_session_page_update_multi (page);
+  rc_session_page_update_fullscreen_button (page);
+  if (gtk_window_is_fullscreen (GTK_WINDOW (object)))
+    gtk_widget_grab_focus (GTK_WIDGET (page->view));
 }
 
 static void
@@ -264,10 +271,29 @@ rc_session_page_set_connecting (RcSessionPage *page)
 }
 
 static void
+rc_session_page_update_fullscreen_button (RcSessionPage *page)
+{
+  GtkRoot *root = gtk_widget_get_root (page->overlay);
+  gboolean fullscreen = root != NULL && GTK_IS_WINDOW (root) &&
+                        gtk_window_is_fullscreen (GTK_WINDOW (root));
+
+  if (page->fullscreen_button == NULL)
+    return;
+
+  gtk_button_set_icon_name (GTK_BUTTON (page->fullscreen_button),
+                            fullscreen ? "view-restore-symbolic"
+                                       : "view-fullscreen-symbolic");
+  gtk_widget_set_tooltip_text (page->fullscreen_button,
+                               fullscreen ? _("Exit Fullscreen") : _("Fullscreen"));
+}
+
+static void
 rc_session_page_set_connected (RcSessionPage *page)
 {
   gtk_spinner_stop (GTK_SPINNER (page->spinner));
   gtk_widget_set_visible (page->status_box, FALSE);
+  rc_session_page_update_fullscreen_button (page);
+  gtk_widget_grab_focus (GTK_WIDGET (page->view));
 }
 
 static void
@@ -384,6 +410,9 @@ rc_session_page_fullscreen_clicked (GtkButton *button,
     gtk_window_unfullscreen (GTK_WINDOW (root));
   else
     gtk_window_fullscreen (GTK_WINDOW (root));
+
+  rc_session_page_update_fullscreen_button (page);
+  gtk_widget_grab_focus (GTK_WIDGET (page->view));
 }
 
 static void
@@ -522,6 +551,8 @@ rc_session_page_new (const RcRdpOptions *options,
 
   fullscreen_button = rc_session_page_icon_button ("view-fullscreen-symbolic",
                                                    _("Fullscreen"));
+  gtk_widget_set_focus_on_click (fullscreen_button, FALSE);
+  page->fullscreen_button = fullscreen_button;
   g_signal_connect (fullscreen_button, "clicked",
                     G_CALLBACK (rc_session_page_fullscreen_clicked), page);
   gtk_box_append (GTK_BOX (toolbar), fullscreen_button);
@@ -529,6 +560,7 @@ rc_session_page_new (const RcRdpOptions *options,
   local_ime_button = gtk_toggle_button_new ();
   gtk_button_set_icon_name (GTK_BUTTON (local_ime_button), "input-keyboard-symbolic");
   gtk_widget_add_css_class (local_ime_button, "flat");
+  gtk_widget_set_focus_on_click (local_ime_button, FALSE);
   gtk_widget_set_tooltip_text (local_ime_button,
                                _("Inject text from the local input method"));
   gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (local_ime_button),
@@ -539,6 +571,7 @@ rc_session_page_new (const RcRdpOptions *options,
 
   ctrl_alt_del_button = gtk_button_new_with_label ("Ctrl+Alt+Del");
   gtk_widget_add_css_class (ctrl_alt_del_button, "flat");
+  gtk_widget_set_focus_on_click (ctrl_alt_del_button, FALSE);
   gtk_widget_set_tooltip_text (ctrl_alt_del_button, _("Send Ctrl+Alt+Del"));
   g_signal_connect (ctrl_alt_del_button, "clicked",
                     G_CALLBACK (rc_session_page_ctrl_alt_del_clicked), page);
@@ -546,6 +579,7 @@ rc_session_page_new (const RcRdpOptions *options,
 
   disconnect_button = rc_session_page_icon_button ("window-close-symbolic",
                                                    _("Disconnect"));
+  gtk_widget_set_focus_on_click (disconnect_button, FALSE);
   g_signal_connect (disconnect_button, "clicked",
                     G_CALLBACK (rc_session_page_disconnect_clicked), page);
   gtk_box_append (GTK_BOX (toolbar), disconnect_button);

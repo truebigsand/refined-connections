@@ -307,3 +307,7 @@ msgstr "在 gnome-connections 中没有找到新的 RDP 连接。"
 #: src/rc-window.c
 msgid "OK"
 msgstr "确定"
+
+#: src/rc-session-page.c
+msgid "Exit Fullscreen"
+msgstr "退出全屏"

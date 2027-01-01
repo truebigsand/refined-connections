@@ -225,9 +225,12 @@ rc_session_view_on_frame (RcRdpEngine  *engine,
   if (frame->pixels == NULL || frame->width == 0 || frame->height == 0)
     return;
 
+  /* bytes is transfer-none: gdk_memory_texture_new takes its own reference,
+   * so pass our borrowed reference directly (an extra ref leaks a whole
+   * frame buffer per frame). */
   texture = gdk_memory_texture_new (frame->width, frame->height,
                                     GDK_MEMORY_B8G8R8A8,
-                                    g_bytes_ref (frame->pixels),
+                                    frame->pixels,
                                     frame->stride);
   if (self->texture == NULL ||
       (guint) gdk_texture_get_width (self->texture) != frame->width ||

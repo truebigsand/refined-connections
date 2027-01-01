@@ -140,3 +140,14 @@ RC_RDP_GFX_PROGRESSIVE=0、RC_RDP_ENABLE_THREADS=1（诊断用）。
 事件只带 `PTR_FLAGS_DOWN | PTR_FLAGS_BUTTONn`（与 FreeRDP 官方 Wayland 客户端一致），
 位置由移动事件维护。验证：探针向真实主机发送移动+点击（开始按钮/桌面图标），
 开始菜单成功弹出、图标悬停/选中正常；meson test 4/4 通过。
+
+## 2027-01-02 · 修复：全屏图标不变、键盘错位、严重内存泄漏
+
+- 全屏图标：工具栏全屏按钮随窗口 fullscreened 状态在 view-fullscreen-symbolic /
+  view-restore-symbolic 间切换，提示文字“全屏/退出全屏”。
+- 键盘错位：此前点击工具栏按钮会抢走键盘焦点（全屏后按键落到按钮/标签栏而不是会话
+  视图，空格/回车甚至误触按钮）。工具栏按钮设 focus-on-click=FALSE，连接完成、切换
+  全屏后主动把焦点还给会话视图。自动验证：进入/退出全屏后焦点均为 RcSessionView。
+- 内存泄漏：`gdk_memory_texture_new` 的 bytes 参数是 transfer-none，传入时多余的
+  `g_bytes_ref` 导致每帧泄漏一整帧缓冲（2400×1528 ≈15MB/帧）。移除多余引用后，
+  连续 40 帧压力测试 RSS 稳定在 ~506MB 不再增长（修复前 38 帧涨到 977MB）。
