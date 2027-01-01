@@ -11,7 +11,7 @@ G_BEGIN_DECLS
 typedef void (*RcSessionPageCloseFunc) (GtkWidget *page, gpointer user_data);
 
 /* Returns a GtkOverlay containing the session view, toolbar and status page. */
-GtkWidget *rc_session_page_new (const RcRdpOptions *options);
+GtkWidget *rc_session_page_new (const RcRdpOptions *options, const gchar *title);
 const gchar *rc_session_page_get_title (GtkWidget *page);
 
 /* Invoked when the user clicks Disconnect/Close inside the page. Without a

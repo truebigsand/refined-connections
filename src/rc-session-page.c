@@ -212,7 +212,8 @@ rc_session_page_icon_button (const gchar *icon_name,
 }
 
 GtkWidget *
-rc_session_page_new (const RcRdpOptions *options)
+rc_session_page_new (const RcRdpOptions *options,
+                      const gchar        *title)
 {
   RcSessionPage *page;
   GtkWidget *overlay;
@@ -229,7 +230,7 @@ rc_session_page_new (const RcRdpOptions *options)
   g_return_val_if_fail (options->host != NULL, NULL);
 
   page = g_new0 (RcSessionPage, 1);
-  page->title = g_strdup (options->host);
+  page->title = g_strdup (title != NULL && title[0] != '\0' ? title : options->host);
 
   overlay = gtk_overlay_new ();
   gtk_widget_set_hexpand (overlay, TRUE);

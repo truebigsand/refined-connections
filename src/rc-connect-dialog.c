@@ -10,20 +10,26 @@ struct _RcConnectDialog
 {
   AdwDialog parent_instance;
 
+  AdwEntryRow *name_row;
   AdwEntryRow *host_row;
   AdwEntryRow *port_row;
   AdwEntryRow *username_row;
   AdwPasswordEntryRow *password_row;
   AdwEntryRow *domain_row;
+  AdwSwitchRow *remember_switch;
+  AdwSwitchRow *audio_output_switch;
+  AdwSwitchRow *audio_input_switch;
   GtkButton *connect_button;
   GtkButton *cancel_button;
+
+  gboolean is_edit;
 };
 
 G_DEFINE_FINAL_TYPE (RcConnectDialog, rc_connect_dialog, ADW_TYPE_DIALOG)
 
 enum
 {
-  SIGNAL_CONNECT_REQUESTED,
+  SIGNAL_ACCEPTED,
   N_SIGNALS,
 };
 
@@ -38,17 +44,12 @@ rc_connect_dialog_text (GtkEditable *editable)
 }
 
 static void
-rc_connect_dialog_connect_clicked (GtkButton *button,
-                                   gpointer   user_data)
+rc_connect_dialog_accept (RcConnectDialog *self)
 {
-  RcConnectDialog *self = RC_CONNECT_DIALOG (user_data);
   const gchar *host = rc_connect_dialog_text (GTK_EDITABLE (self->host_row));
   const gchar *port_text = rc_connect_dialog_text (GTK_EDITABLE (self->port_row));
   g_autofree gchar *host_trimmed = g_strstrip (g_strdup (host));
-  guint64 port = 3389;
   gboolean valid = TRUE;
-
-  (void) button;
 
   gtk_widget_remove_css_class (GTK_WIDGET (self->host_row), "error");
   gtk_widget_remove_css_class (GTK_WIDGET (self->port_row), "error");
@@ -62,8 +63,8 @@ rc_connect_dialog_connect_clicked (GtkButton *button,
   if (port_text[0] != '\0')
     {
       gchar *end = NULL;
+      guint64 port = g_ascii_strtoull (port_text, &end, 10);
 
-      port = g_ascii_strtoull (port_text, &end, 10);
       if (end == port_text || *end != '\0' || port == 0 || port > 65535)
         {
           gtk_widget_add_css_class (GTK_WIDGET (self->port_row), "error");
@@ -74,29 +75,34 @@ rc_connect_dialog_connect_clicked (GtkButton *button,
   if (!valid)
     return;
 
-  g_signal_emit (self, signals[SIGNAL_CONNECT_REQUESTED], 0);
+  g_signal_emit (self, signals[SIGNAL_ACCEPTED], 0);
+}
+
+static void
+rc_connect_dialog_connect_clicked (GtkButton *button,
+                                   gpointer   user_data)
+{
+  (void) button;
+
+  rc_connect_dialog_accept (RC_CONNECT_DIALOG (user_data));
 }
 
 static void
 rc_connect_dialog_cancel_clicked (GtkButton *button,
                                   gpointer   user_data)
 {
-  RcConnectDialog *self = RC_CONNECT_DIALOG (user_data);
-
   (void) button;
 
-  adw_dialog_close (ADW_DIALOG (self));
+  adw_dialog_close (ADW_DIALOG (user_data));
 }
 
 static void
 rc_connect_dialog_entry_activated (AdwEntryRow *row,
                                    gpointer     user_data)
 {
-  RcConnectDialog *self = RC_CONNECT_DIALOG (user_data);
-
   (void) row;
 
-  rc_connect_dialog_connect_clicked (self->connect_button, self);
+  rc_connect_dialog_accept (RC_CONNECT_DIALOG (user_data));
 }
 
 static void
@@ -108,16 +114,20 @@ rc_connect_dialog_class_init (RcConnectDialogClass *klass)
     widget_class,
     "/io/github/truebigsand/RefinedConnections/ui/rc-connect-dialog.ui");
 
+  gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, name_row);
   gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, host_row);
   gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, port_row);
   gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, username_row);
   gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, password_row);
   gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, domain_row);
+  gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, remember_switch);
+  gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, audio_output_switch);
+  gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, audio_input_switch);
   gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, connect_button);
   gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, cancel_button);
 
-  signals[SIGNAL_CONNECT_REQUESTED] =
-    g_signal_new ("connect-requested",
+  signals[SIGNAL_ACCEPTED] =
+    g_signal_new ("accepted",
                   G_TYPE_FROM_CLASS (klass),
                   G_SIGNAL_RUN_LAST,
                   0, NULL, NULL, g_cclosure_marshal_generic,
@@ -148,7 +158,60 @@ rc_connect_dialog_init (RcConnectDialog *self)
 RcConnectDialog *
 rc_connect_dialog_new (void)
 {
-  return g_object_new (RC_TYPE_CONNECT_DIALOG, NULL);
+  RcConnectDialog *self = g_object_new (RC_TYPE_CONNECT_DIALOG, NULL);
+
+  self->is_edit = FALSE;
+  adw_dialog_set_title (ADW_DIALOG (self), _("New Connection"));
+  gtk_button_set_label (self->connect_button, _("Connect"));
+
+  return self;
+}
+
+RcConnectDialog *
+rc_connect_dialog_new_for_edit (const RcConnection *connection)
+{
+  RcConnectDialog *self = g_object_new (RC_TYPE_CONNECT_DIALOG, NULL);
+  g_autofree gchar *port_text = NULL;
+
+  g_return_val_if_fail (connection != NULL, self);
+
+  self->is_edit = TRUE;
+  adw_dialog_set_title (ADW_DIALOG (self), _("Edit Connection"));
+  gtk_button_set_label (self->connect_button, _("Save"));
+  gtk_widget_set_tooltip_text (GTK_WIDGET (self->password_row),
+                               _("Leave blank to keep the stored password"));
+
+  gtk_editable_set_text (GTK_EDITABLE (self->name_row),
+                         connection->name != NULL ? connection->name : "");
+  gtk_editable_set_text (GTK_EDITABLE (self->host_row),
+                         connection->host != NULL ? connection->host : "");
+  port_text = g_strdup_printf ("%u", (guint) (connection->port != 0 ? connection->port : 3389));
+  gtk_editable_set_text (GTK_EDITABLE (self->port_row), port_text);
+  gtk_editable_set_text (GTK_EDITABLE (self->username_row),
+                         connection->username != NULL ? connection->username : "");
+  gtk_editable_set_text (GTK_EDITABLE (self->domain_row),
+                         connection->domain != NULL ? connection->domain : "");
+  adw_switch_row_set_active (self->remember_switch, connection->remember_password);
+  adw_switch_row_set_active (self->audio_output_switch, connection->audio_output);
+  adw_switch_row_set_active (self->audio_input_switch, connection->audio_input);
+
+  return self;
+}
+
+gboolean
+rc_connect_dialog_is_edit (RcConnectDialog *self)
+{
+  g_return_val_if_fail (RC_IS_CONNECT_DIALOG (self), FALSE);
+
+  return self->is_edit;
+}
+
+const gchar *
+rc_connect_dialog_get_name (RcConnectDialog *self)
+{
+  g_return_val_if_fail (RC_IS_CONNECT_DIALOG (self), "");
+
+  return rc_connect_dialog_text (GTK_EDITABLE (self->name_row));
 }
 
 const gchar *
@@ -200,4 +263,59 @@ rc_connect_dialog_get_domain (RcConnectDialog *self)
   g_return_val_if_fail (RC_IS_CONNECT_DIALOG (self), "");
 
   return rc_connect_dialog_text (GTK_EDITABLE (self->domain_row));
+}
+
+gboolean
+rc_connect_dialog_get_remember_password (RcConnectDialog *self)
+{
+  g_return_val_if_fail (RC_IS_CONNECT_DIALOG (self), FALSE);
+
+  return adw_switch_row_get_active (self->remember_switch);
+}
+
+gboolean
+rc_connect_dialog_get_audio_output (RcConnectDialog *self)
+{
+  g_return_val_if_fail (RC_IS_CONNECT_DIALOG (self), TRUE);
+
+  return adw_switch_row_get_active (self->audio_output_switch);
+}
+
+gboolean
+rc_connect_dialog_get_audio_input (RcConnectDialog *self)
+{
+  g_return_val_if_fail (RC_IS_CONNECT_DIALOG (self), FALSE);
+
+  return adw_switch_row_get_active (self->audio_input_switch);
+}
+
+void
+rc_connect_dialog_fill_connection (RcConnectDialog *self,
+                                   RcConnection    *conn)
+{
+  g_autofree gchar *host = NULL;
+  g_autofree gchar *name = NULL;
+  g_autofree gchar *username = NULL;
+  g_autofree gchar *domain = NULL;
+
+  g_return_if_fail (RC_IS_CONNECT_DIALOG (self));
+  g_return_if_fail (conn != NULL);
+
+  host = g_strstrip (g_strdup (rc_connect_dialog_get_host (self)));
+  name = g_strstrip (g_strdup (rc_connect_dialog_get_name (self)));
+  username = g_strstrip (g_strdup (rc_connect_dialog_get_username (self)));
+  domain = g_strstrip (g_strdup (rc_connect_dialog_get_domain (self)));
+
+  g_free (conn->host);
+  conn->host = g_steal_pointer (&host);
+  g_free (conn->name);
+  conn->name = g_steal_pointer (&name);
+  g_free (conn->username);
+  conn->username = g_steal_pointer (&username);
+  g_free (conn->domain);
+  conn->domain = g_steal_pointer (&domain);
+  conn->port = rc_connect_dialog_get_port (self);
+  conn->remember_password = rc_connect_dialog_get_remember_password (self);
+  conn->audio_output = rc_connect_dialog_get_audio_output (self);
+  conn->audio_input = rc_connect_dialog_get_audio_input (self);
 }

@@ -3,6 +3,8 @@ data/ui/rc-connect-dialog.ui
 data/ui/rc-window.ui
 src/rc-application.c
 src/rc-connect-dialog.c
+src/rc-connection.c
+src/rc-connection-store.c
 src/rc-session-page.c
 src/rc-session-view.c
 src/rc-window.c

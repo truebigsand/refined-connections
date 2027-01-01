@@ -5,7 +5,7 @@
   <template class="RcConnectDialog" parent="AdwDialog">
     <property name="title" translatable="yes">New Connection</property>
     <property name="content-width">420</property>
-    <property name="content-height">540</property>
+    <property name="content-height">600</property>
     <child>
       <object class="AdwToolbarView">
         <child type="top">
@@ -42,6 +42,11 @@
               <object class="AdwPreferencesGroup">
                 <property name="title" translatable="yes">Server</property>
                 <child>
+                  <object class="AdwEntryRow" id="name_row">
+                    <property name="title" translatable="yes">Display Name (optional)</property>
+                  </object>
+                </child>
+                <child>
                   <object class="AdwEntryRow" id="host_row">
                     <property name="title" translatable="yes">Host</property>
                   </object>
@@ -65,6 +70,27 @@
                 <child>
                   <object class="AdwEntryRow" id="domain_row">
                     <property name="title" translatable="yes">Domain (optional)</property>
+                  </object>
+                </child>
+              </object>
+            </child>
+            <child>
+              <object class="AdwPreferencesGroup">
+                <property name="title" translatable="yes">Options</property>
+                <child>
+                  <object class="AdwSwitchRow" id="remember_switch">
+                    <property name="title" translatable="yes">Remember Password</property>
+                  </object>
+                </child>
+                <child>
+                  <object class="AdwSwitchRow" id="audio_output_switch">
+                    <property name="title" translatable="yes">Play Remote Audio</property>
+                    <property name="active">true</property>
+                  </object>
+                </child>
+                <child>
+                  <object class="AdwSwitchRow" id="audio_input_switch">
+                    <property name="title" translatable="yes">Share Microphone</property>
                   </object>
                 </child>
               </object>

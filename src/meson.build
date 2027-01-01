@@ -19,6 +19,7 @@ rc_deps = [
   dependency('freerdp-client3', version: '>= 3.0'),
   dependency('freerdp3', version: '>= 3.0'),
   dependency('winpr3', version: '>= 3.0'),
+  dependency('libsecret-1', version: '>= 0.20'),
 ]
 
 rc_app_sources = files(
@@ -28,6 +29,9 @@ rc_app_sources = files(
   'rc-session-page.c',
   'rc-session-view.c',
   'rc-cert-store.c',
+  'rc-connection.c',
+  'rc-connection-store.c',
+  'rc-credential-store.c',
   'rdp/rdp-engine.c',
 )
 
