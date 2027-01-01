@@ -100,6 +100,7 @@ rc_window_connect_connection (RcWindow     *self,
   options.audio_input = conn->audio_input;
   options.redirect_clipboard = TRUE;
   options.use_all_monitors = conn->use_all_monitors;
+  options.local_ime = g_strcmp0 (conn->input_mode, "local") == 0;
   options.drive_path = g_strdup (conn->drive_path);
   options.scale_percent = 100;
   options.width = 1920;

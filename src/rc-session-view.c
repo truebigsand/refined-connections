@@ -49,6 +49,9 @@ struct _RcSessionView
 
   gchar *last_remote_text;
   gchar **last_remote_files;
+
+  GtkIMContext *im_context;
+  gboolean local_ime;
 };
 
 G_DEFINE_FINAL_TYPE (RcSessionView, rc_session_view, GTK_TYPE_WIDGET)
@@ -79,6 +82,7 @@ rc_session_view_copy_options (RcSessionView      *self,
   self->options.audio_output = src->audio_output;
   self->options.audio_input = src->audio_input;
   self->options.use_all_monitors = src->use_all_monitors;
+  self->options.local_ime = src->local_ime;
 
   self->options.host = g_strdup (src->host);
   self->options.username = g_strdup (src->username);
@@ -603,6 +607,65 @@ rc_session_view_normalize_keycode (guint keycode)
 }
 
 static void
+rc_session_view_im_commit (GtkIMContext *context,
+                           const gchar  *str,
+                           gpointer      user_data)
+{
+  RcSessionView *self = user_data;
+
+  (void) context;
+
+  if (self->engine == NULL || str == NULL)
+    return;
+
+  for (const gchar *p = str; *p != '\0'; p = g_utf8_next_char (p))
+    {
+      gunichar wc = g_utf8_get_char (p);
+
+      if (wc != 0)
+        rc_rdp_engine_send_unicode (self->engine, wc);
+    }
+}
+
+static void
+rc_session_view_im_update_cursor (RcSessionView *self)
+{
+  GdkRectangle rect;
+  int width, height;
+
+  if (self->im_context == NULL)
+    return;
+
+  width = gtk_widget_get_width (GTK_WIDGET (self));
+  height = gtk_widget_get_height (GTK_WIDGET (self));
+  if (self->pointer_valid)
+    {
+      rect.x = (int) CLAMP (self->last_pointer_x, 0, MAX (0, width - 1));
+      rect.y = (int) CLAMP (self->last_pointer_y, 0, MAX (0, height - 1));
+    }
+  else
+    {
+      rect.x = width / 2;
+      rect.y = MIN (24, MAX (0, height - 1));
+    }
+  rect.width = 1;
+  rect.height = 20;
+
+  gtk_im_context_set_cursor_location (self->im_context, &rect);
+}
+
+static gboolean
+rc_session_view_im_filter (RcSessionView *self,
+                           GdkEvent      *event)
+{
+  if (!self->local_ime || self->im_context == NULL || event == NULL)
+    return FALSE;
+
+  rc_session_view_im_update_cursor (self);
+  return gtk_im_context_filter_keypress (self->im_context, event);
+}
+
+static void
 rc_session_view_inhibit_shortcuts (RcSessionView *self)
 {
   GtkRoot *root;
@@ -658,6 +721,13 @@ rc_session_view_key_pressed (GtkEventControllerKey *controller,
 
   (void) keyval;
   (void) state;
+
+  if (rc_session_view_im_filter (self, event))
+    {
+      rc_session_view_inhibit_shortcuts (self);
+
+      return TRUE;
+    }
 
   scancode = rc_rdp_scancode_from_evdev (evdev);
   if (scancode == 0)
@@ -717,6 +787,9 @@ rc_session_view_key_released (GtkEventControllerKey *controller,
 
   (void) keyval;
   (void) state;
+
+  if (rc_session_view_im_filter (self, event))
+    return TRUE;
 
   evdev = rc_session_view_normalize_keycode (hardware);
   scancode = rc_rdp_scancode_from_evdev (evdev);
@@ -778,6 +851,8 @@ rc_session_view_focus_enter (GtkEventControllerFocus *controller,
   (void) controller;
 
   rc_session_view_inhibit_shortcuts (self);
+  if (self->local_ime && self->im_context != NULL)
+    gtk_im_context_focus_in (self->im_context);
 }
 
 static void
@@ -790,6 +865,11 @@ rc_session_view_focus_leave (GtkEventControllerFocus *controller,
 
   rc_session_view_release_all_keys (self);
   rc_session_view_restore_shortcuts (self);
+  if (self->im_context != NULL)
+    {
+      gtk_im_context_focus_out (self->im_context);
+      gtk_im_context_reset (self->im_context);
+    }
   self->ctrl_l = self->ctrl_r = self->alt_l = self->alt_r = FALSE;
   self->chord_active = FALSE;
   self->chord_other = FALSE;
@@ -986,6 +1066,7 @@ rc_session_view_finalize (GObject *object)
   g_clear_pointer (&self->pressed_keys, g_hash_table_unref);
   g_clear_pointer (&self->last_remote_text, g_free);
   g_clear_pointer (&self->last_remote_files, g_strfreev);
+  g_clear_object (&self->im_context);
   rc_rdp_options_clear (&self->options);
 
   G_OBJECT_CLASS (rc_session_view_parent_class)->finalize (object);
@@ -1176,6 +1257,49 @@ rc_session_view_new_secondary (RcRdpEngine *engine,
                     G_CALLBACK (rc_session_view_on_desktop_size), self);
 
   return self;
+}
+
+void
+rc_session_view_set_local_ime (RcSessionView *self,
+                               gboolean       enabled)
+{
+  g_return_if_fail (RC_IS_SESSION_VIEW (self));
+
+  if (enabled == self->local_ime &&
+      (!enabled || self->im_context != NULL))
+    return;
+
+  if (enabled && self->im_context == NULL)
+    {
+      self->im_context = gtk_im_multicontext_new ();
+      gtk_im_context_set_client_widget (self->im_context, GTK_WIDGET (self));
+      g_signal_connect (self->im_context, "commit",
+                        G_CALLBACK (rc_session_view_im_commit), self);
+    }
+
+  self->local_ime = enabled;
+  if (self->im_context != NULL)
+    {
+      if (enabled)
+        {
+          gtk_im_context_reset (self->im_context);
+          if (gtk_widget_has_focus (GTK_WIDGET (self)))
+            gtk_im_context_focus_in (self->im_context);
+        }
+      else
+        {
+          gtk_im_context_focus_out (self->im_context);
+          gtk_im_context_reset (self->im_context);
+        }
+    }
+}
+
+gboolean
+rc_session_view_get_local_ime (RcSessionView *self)
+{
+  g_return_val_if_fail (RC_IS_SESSION_VIEW (self), FALSE);
+
+  return self->local_ime;
 }
 
 void

@@ -262,3 +262,11 @@ msgstr "映射目录（可选）"
 #: data/ui/rc-connect-dialog.ui
 msgid "Use All Monitors"
 msgstr "使用所有显示器"
+
+#: data/ui/rc-connect-dialog.ui
+msgid "Inject Local Input Method"
+msgstr "使用本机输入法（注入文本）"
+
+#: src/rc-session-page.c
+msgid "Inject text from the local input method"
+msgstr "使用本机输入法向远程注入文本"

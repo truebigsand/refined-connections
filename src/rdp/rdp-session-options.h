@@ -20,6 +20,7 @@ typedef struct
   guint32 height;
   guint32 scale_percent;
   gboolean use_all_monitors;
+  gboolean local_ime;
 
   /* Channel options (used from milestone 4 on) */
   gboolean redirect_clipboard;

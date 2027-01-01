@@ -29,6 +29,7 @@ gboolean     rc_connect_dialog_get_remember_password (RcConnectDialog *self);
 gboolean     rc_connect_dialog_get_audio_output (RcConnectDialog *self);
 gboolean     rc_connect_dialog_get_audio_input (RcConnectDialog *self);
 gboolean     rc_connect_dialog_get_use_all_monitors (RcConnectDialog *self);
+gboolean     rc_connect_dialog_get_local_ime (RcConnectDialog *self);
 
 /* Copies the dialog's edited fields into conn (host, name, port, username,
  * domain, remember/audio flags). Password is handled by the caller. */

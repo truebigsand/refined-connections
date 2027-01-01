@@ -16,6 +16,7 @@ rc_rdp_options_init (RcRdpOptions *options)
   options->audio_output = TRUE;
   options->audio_input = FALSE;
   options->use_all_monitors = FALSE;
+  options->local_ime = FALSE;
 }
 
 void

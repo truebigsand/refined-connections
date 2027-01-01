@@ -94,6 +94,11 @@
                   </object>
                 </child>
                 <child>
+                  <object class="AdwSwitchRow" id="local_ime_switch">
+                    <property name="title" translatable="yes">Inject Local Input Method</property>
+                  </object>
+                </child>
+                <child>
                   <object class="AdwSwitchRow" id="all_monitors_switch">
                     <property name="title" translatable="yes">Use All Monitors</property>
                   </object>

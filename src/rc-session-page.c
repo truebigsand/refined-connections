@@ -386,6 +386,16 @@ rc_session_page_ctrl_alt_del_clicked (GtkButton *button,
 }
 
 static void
+rc_session_page_local_ime_toggled (GtkToggleButton *button,
+                                   gpointer         user_data)
+{
+  RcSessionPage *page = user_data;
+
+  rc_session_view_set_local_ime (page->view,
+                                 gtk_toggle_button_get_active (button));
+}
+
+static void
 rc_session_page_disconnect_clicked (GtkButton *button,
                                     gpointer   user_data)
 {
@@ -418,6 +428,7 @@ rc_session_page_new (const RcRdpOptions *options,
   GtkWidget *child_box;
   GtkWidget *toolbar;
   GtkWidget *fullscreen_button;
+  GtkWidget *local_ime_button;
   GtkWidget *ctrl_alt_del_button;
   GtkWidget *disconnect_button;
   GtkWidget *retry_button;
@@ -440,6 +451,7 @@ rc_session_page_new (const RcRdpOptions *options,
   g_signal_connect (overlay, "destroy", G_CALLBACK (rc_session_page_on_destroy), page);
 
   page->view = RC_SESSION_VIEW (rc_session_view_new (options));
+  rc_session_view_set_local_ime (page->view, options->local_ime);
   gtk_overlay_set_child (GTK_OVERLAY (overlay), GTK_WIDGET (page->view));
 
   g_signal_connect (page->view, "state-changed",
@@ -501,6 +513,17 @@ rc_session_page_new (const RcRdpOptions *options,
   g_signal_connect (fullscreen_button, "clicked",
                     G_CALLBACK (rc_session_page_fullscreen_clicked), page);
   gtk_box_append (GTK_BOX (toolbar), fullscreen_button);
+
+  local_ime_button = gtk_toggle_button_new ();
+  gtk_button_set_icon_name (GTK_BUTTON (local_ime_button), "input-keyboard-symbolic");
+  gtk_widget_add_css_class (local_ime_button, "flat");
+  gtk_widget_set_tooltip_text (local_ime_button,
+                               _("Inject text from the local input method"));
+  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (local_ime_button),
+                                options->local_ime);
+  g_signal_connect (local_ime_button, "toggled",
+                    G_CALLBACK (rc_session_page_local_ime_toggled), page);
+  gtk_box_append (GTK_BOX (toolbar), local_ime_button);
 
   ctrl_alt_del_button = gtk_button_new_with_label ("Ctrl+Alt+Del");
   gtk_widget_add_css_class (ctrl_alt_del_button, "flat");
