@@ -280,6 +280,11 @@ rc_engine_apply_app_details (void)
 
   if (g_once_init_enter (&once))
     {
+      /* FreeRDP logs certificate prompts at ERROR level; keep the terminal
+       * quiet unless the user explicitly asks for logs. */
+      if (g_getenv ("WLOG_LEVEL") == NULL)
+        g_setenv ("WLOG_LEVEL", "OFF", TRUE);
+
       /* Isolate FreeRDP's own certificate store / config paths from other
        * FreeRDP clients so our trust-on-first-use store is authoritative. */
       if (!freerdp_setApplicationDetails (FREERDP_APP_VENDOR, FREERDP_APP_PRODUCT, -1))
@@ -1317,6 +1322,22 @@ rc_apply_settings (RcRdpEngine *self,
     return FALSE;
   if (!freerdp_settings_set_bool (settings, FreeRDP_IgnoreCertificate, FALSE))
     return FALSE;
+
+  /* Keep FreeRDP's own certificate cache inside our config directory. It is
+   * never populated (we accept per-session only), so every connection goes
+   * through our own TOFU store instead of another client's remembered cert. */
+  {
+    g_autofree gchar *freerdp_cfg = g_build_filename (g_get_user_config_dir (),
+                                                      "refined-connections", "freerdp", NULL);
+
+    if (g_mkdir_with_parents (freerdp_cfg, 0700) != 0)
+      {
+        g_warning ("Failed to create FreeRDP config directory %s", freerdp_cfg);
+        return FALSE;
+      }
+    if (!freerdp_settings_set_string (settings, FreeRDP_ConfigPath, freerdp_cfg))
+      return FALSE;
+  }
 
   /* v1 has no proxy support; do not let http(s)_proxy environment variables
    * silently reroute RDP sessions (e.g. a local desktop proxy). */

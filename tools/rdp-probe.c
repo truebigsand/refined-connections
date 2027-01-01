@@ -36,7 +36,37 @@ typedef struct
   gboolean resize_stage1_sent;
   gboolean resize_stage2_sent;
   guint odd_repeat_id;
+  GBytes *last_pixels;
+  guint last_width;
+  guint last_height;
+  guint last_stride;
 } Probe;
+
+static gboolean
+probe_dump_cb (gpointer data)
+{
+  Probe *probe = data;
+  const char *dump = g_getenv ("RC_RDP_DUMP_FRAME");
+
+  if (dump != NULL && probe->last_pixels != NULL)
+    {
+      gsize size = 0;
+      const guint8 *data8 = g_bytes_get_data (probe->last_pixels, &size);
+      g_autofree gchar *meta = g_strdup_printf ("%s.meta", dump);
+
+      if (g_file_set_contents (dump, (const gchar *) data8, (gssize) size, NULL))
+        {
+          g_autofree gchar *m = g_strdup_printf ("%u %u %u\n", probe->last_width,
+                                                 probe->last_height, probe->last_stride);
+
+          g_file_set_contents (meta, m, -1, NULL);
+          g_print ("PROBE: dumped settled frame %ux%u (frames=%u)\n",
+                   probe->last_width, probe->last_height, probe->frame_count);
+        }
+    }
+
+  return G_SOURCE_REMOVE;
+}
 
 static gboolean
 probe_clipboard_stage (gpointer data)
@@ -213,6 +243,8 @@ probe_on_state (RcRdpEngine *engine,
   if (state == RC_RDP_ENGINE_STATE_CONNECTED && !probe->connected)
     {
       probe->connected = TRUE;
+      if (g_getenv ("RC_RDP_DUMP_FRAME") != NULL)
+        g_timeout_add_seconds (env_uint ("RC_RDP_DUMP_AT_SECONDS", 5), probe_dump_cb, probe);
       g_timeout_add (800, probe_clipboard_stage, probe);
       g_timeout_add_seconds (env_uint ("RC_RDP_SECONDS", 8), probe_finish_timeout, probe);
       if (probe->resize_test)
@@ -239,6 +271,36 @@ probe_on_frame (RcRdpEngine *engine,
   probe->frame_count++;
   probe->width = frame->width;
   probe->height = frame->height;
+
+  if (frame->pixels != NULL)
+    {
+      g_clear_pointer (&probe->last_pixels, g_bytes_unref);
+      probe->last_pixels = g_bytes_ref (frame->pixels);
+      probe->last_width = frame->width;
+      probe->last_height = frame->height;
+      probe->last_stride = frame->stride;
+    }
+
+  {
+    const char *dump = g_getenv ("RC_RDP_DUMP_FRAME");
+    guint at = env_uint ("RC_RDP_DUMP_AT", 25);
+
+    if (dump != NULL && probe->frame_count == at && frame->pixels != NULL)
+      {
+        gsize size = 0;
+        const guint8 *data = g_bytes_get_data (frame->pixels, &size);
+        g_autofree gchar *meta = g_strdup_printf ("%s.meta", dump);
+
+        if (g_file_set_contents (dump, (const gchar *) data, (gssize) size, NULL))
+          {
+            g_autofree gchar *m = g_strdup_printf ("%u %u %u\n", frame->width, frame->height, frame->stride);
+
+            g_file_set_contents (meta, m, -1, NULL);
+            g_print ("PROBE: dumped frame %u %ux%u to %s\n", probe->frame_count,
+                     frame->width, frame->height, dump);
+          }
+      }
+  }
 
   if (probe->frame_count == 1 && frame->pixels != NULL)
     {
@@ -351,6 +413,7 @@ main (int   argc,
            probe.frame_count, probe.width, probe.height, probe.size_events,
            probe.connected ? "yes" : "no");
 
+  g_clear_pointer (&probe.last_pixels, g_bytes_unref);
   g_main_loop_unref (probe.loop);
 
   return (probe.connected && probe.frame_count > 0) ? 0 : 1;

@@ -182,12 +182,18 @@ rc_session_page_on_fullscreen_changed (GObject    *object,
 }
 
 static void
-rc_session_page_on_monitors_changed (GdkDisplay *display,
+rc_session_page_on_monitors_changed (GListModel *monitors,
+                                     guint       position,
+                                     guint       removed,
+                                     guint       added,
                                      gpointer    user_data)
 {
   RcSessionPage *page = rc_session_page_from_widget (user_data);
 
-  (void) display;
+  (void) monitors;
+  (void) position;
+  (void) removed;
+  (void) added;
 
   if (page != NULL)
     rc_session_page_update_multi (page);
@@ -213,9 +219,15 @@ rc_session_page_on_map (GtkWidget *widget,
   g_signal_connect_object (root, "notify::fullscreened",
                            G_CALLBACK (rc_session_page_on_fullscreen_changed),
                            page->overlay, 0);
-  g_signal_connect_object (gtk_widget_get_display (page->overlay), "monitors-changed",
-                           G_CALLBACK (rc_session_page_on_monitors_changed),
-                           page->overlay, 0);
+  {
+    GdkDisplay *display = gtk_widget_get_display (page->overlay);
+    GListModel *monitors = display != NULL ? gdk_display_get_monitors (display) : NULL;
+
+    if (monitors != NULL)
+      g_signal_connect_object (monitors, "items-changed",
+                               G_CALLBACK (rc_session_page_on_monitors_changed),
+                               page->overlay, 0);
+  }
 }
 
 static void

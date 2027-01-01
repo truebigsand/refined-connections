@@ -19,6 +19,8 @@ struct _RcSessionView
   RcRdpOptions options;
   RcRdpEngine *engine;
   gboolean owns_engine;
+  gboolean engine_started;
+  gboolean start_pending;
   gboolean secondary;
   gboolean use_all_monitors;
   gboolean multi_mode;
@@ -55,6 +57,8 @@ struct _RcSessionView
 };
 
 G_DEFINE_FINAL_TYPE (RcSessionView, rc_session_view, GTK_TYPE_WIDGET)
+
+static gdouble rc_session_view_monitor_scale (RcSessionView *self);
 
 enum
 {
@@ -225,6 +229,15 @@ rc_session_view_on_frame (RcRdpEngine  *engine,
                                     GDK_MEMORY_B8G8R8A8,
                                     g_bytes_ref (frame->pixels),
                                     frame->stride);
+  if (self->texture == NULL ||
+      (guint) gdk_texture_get_width (self->texture) != frame->width ||
+      (guint) gdk_texture_get_height (self->texture) != frame->height)
+    g_debug ("Frame texture %ux%u stride %u (widget %dx%d region %ux%u+%d+%d)",
+             frame->width, frame->height, frame->stride,
+             gtk_widget_get_width (GTK_WIDGET (self)),
+             gtk_widget_get_height (GTK_WIDGET (self)),
+             self->region_w, self->region_h, (gint) self->region_x, (gint) self->region_y);
+
   g_clear_object (&self->texture);
   self->texture = texture;
   self->remote_width = frame->width;
@@ -418,13 +431,39 @@ rc_session_view_stop_engine (RcSessionView *self)
   self->engine = NULL;
   g_signal_handlers_disconnect_by_data (engine, self);
   if (self->owns_engine)
-    rc_rdp_engine_stop (engine);
+    {
+      rc_rdp_engine_stop (engine);
+      self->engine_started = FALSE;
+    }
   g_object_unref (engine);
+}
+
+static void
+rc_session_view_update_initial_options (RcSessionView *self)
+{
+  int width = gtk_widget_get_width (GTK_WIDGET (self));
+  int height = gtk_widget_get_height (GTK_WIDGET (self));
+  gdouble scale;
+  RcRdpLayout layout;
+
+  if (width <= 0 || height <= 0)
+    return;
+
+  scale = rc_session_view_monitor_scale (self);
+  rc_rdp_layout_single (&layout, (gint) lround (width * scale),
+                        (gint) lround (height * scale),
+                        (gint) lround (scale * 100.0));
+  self->options.width = layout.monitors[0].width;
+  self->options.height = layout.monitors[0].height;
+  self->options.scale_percent = layout.monitors[0].scale_percent;
 }
 
 static void
 rc_session_view_start_engine (RcSessionView *self)
 {
+  if (self->engine != NULL)
+    return;
+  self->engine_started = TRUE;
   RcRdpEngine *engine;
 
   engine = rc_rdp_engine_new (&self->options);
@@ -432,6 +471,7 @@ rc_session_view_start_engine (RcSessionView *self)
     return;
 
   self->owns_engine = TRUE;
+  self->engine_started = TRUE;
   self->engine = engine;
   g_signal_connect (engine, "frame-ready",
                     G_CALLBACK (rc_session_view_on_frame), self);
@@ -515,6 +555,12 @@ rc_session_view_layout_timeout (gpointer user_data)
   rc_rdp_layout_single (&layout, (gint) lround (width * scale),
                         (gint) lround (height * scale),
                         (gint) lround (scale * 100.0));
+  g_debug ("Request layout %ux%u@%u%% (widget %dx%d, scale %.3f)",
+           layout.monitors[0].width, layout.monitors[0].height,
+           layout.monitors[0].scale_percent, width, height, scale);
+  self->options.width = layout.monitors[0].width;
+  self->options.height = layout.monitors[0].height;
+  self->options.scale_percent = layout.monitors[0].scale_percent;
   rc_rdp_engine_request_layout (self->engine, &layout);
 
   return G_SOURCE_REMOVE;
@@ -527,7 +573,7 @@ rc_session_view_schedule_layout (RcSessionView *self)
     return;
 
   g_clear_handle_id (&self->layout_timeout_id, g_source_remove);
-  self->layout_timeout_id = g_timeout_add (150, rc_session_view_layout_timeout, self);
+  self->layout_timeout_id = g_timeout_add (250, rc_session_view_layout_timeout, self);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -544,8 +590,62 @@ rc_session_view_size_allocate (GtkWidget *widget,
 
   GTK_WIDGET_CLASS (rc_session_view_parent_class)->size_allocate (widget, width, height, baseline);
 
-  if (width > 0 && height > 0)
-    rc_session_view_schedule_layout (self);
+  if (width <= 0 || height <= 0)
+    return;
+
+  if (self->start_pending)
+    {
+      self->start_pending = FALSE;
+      rc_session_view_update_initial_options (self);
+      if (!self->multi_mode && !self->secondary)
+        {
+          RcRdpLayout layout;
+
+          rc_rdp_layout_single (&layout, self->options.width, self->options.height,
+                                self->options.scale_percent);
+          rc_session_view_start_engine (self);
+          if (self->engine != NULL)
+            rc_rdp_engine_request_layout (self->engine, &layout);
+        }
+      return;
+    }
+
+  rc_session_view_schedule_layout (self);
+}
+
+static void
+rc_session_view_frame_bounds (RcSessionView *self,
+                              int            aw,
+                              int            ah,
+                              gdouble       *dx,
+                              gdouble       *dy,
+                              gdouble       *dw,
+                              gdouble       *dh)
+{
+  gdouble tw, th, sx, sy, scale;
+
+  *dx = 0.0;
+  *dy = 0.0;
+  *dw = aw;
+  *dh = ah;
+
+  if (self->region_w > 0 && self->region_h > 0)
+    return;
+  if (self->texture == NULL)
+    return;
+
+  tw = (gdouble) gdk_texture_get_width (self->texture);
+  th = (gdouble) gdk_texture_get_height (self->texture);
+  if (tw <= 0.0 || th <= 0.0)
+    return;
+
+  sx = (gdouble) aw / tw;
+  sy = (gdouble) ah / th;
+  scale = MIN (sx, sy);
+  *dw = tw * scale;
+  *dh = th * scale;
+  *dx = ((gdouble) aw - *dw) / 2.0;
+  *dy = ((gdouble) ah - *dh) / 2.0;
 }
 
 static void
@@ -583,8 +683,11 @@ rc_session_view_snapshot (GtkWidget   *widget,
         }
       else
         {
+          gdouble dx, dy, dw, dh;
+
+          rc_session_view_frame_bounds (self, width, height, &dx, &dy, &dw, &dh);
           gtk_snapshot_append_texture (snapshot, self->texture,
-                                       &GRAPHENE_RECT_INIT (0, 0, width, height));
+                                       &GRAPHENE_RECT_INIT (dx, dy, dw, dh));
         }
     }
 }
@@ -898,12 +1001,18 @@ rc_session_view_map_coords (RcSessionView *self,
     }
   else
     {
+      gdouble dx, dy, dw, dh;
+
       if (self->remote_width == 0 || self->remote_height == 0)
         return FALSE;
 
-      px = CLAMP (x * (gdouble) self->remote_width / aw, 0.0,
+      rc_session_view_frame_bounds (self, aw, ah, &dx, &dy, &dw, &dh);
+      if (dw <= 0.0 || dh <= 0.0)
+        return FALSE;
+
+      px = CLAMP ((x - dx) * (gdouble) self->remote_width / dw, 0.0,
                   (gdouble) self->remote_width - 1.0);
-      py = CLAMP (y * (gdouble) self->remote_height / ah, 0.0,
+      py = CLAMP ((y - dy) * (gdouble) self->remote_height / dh, 0.0,
                   (gdouble) self->remote_height - 1.0);
     }
 
@@ -1161,7 +1270,9 @@ rc_session_view_new (const RcRdpOptions *options)
 
   self = g_object_new (RC_TYPE_SESSION_VIEW, NULL);
   rc_session_view_copy_options (self, options);
-  rc_session_view_start_engine (self);
+  /* Defer connecting until the first allocation so the initial remote
+   * desktop matches the widget size and aspect ratio exactly. */
+  self->start_pending = TRUE;
 
   return self;
 }
@@ -1171,6 +1282,7 @@ rc_session_view_disconnect (RcSessionView *self)
 {
   g_return_if_fail (RC_IS_SESSION_VIEW (self));
 
+  self->start_pending = FALSE;
   rc_session_view_stop_engine (self);
 }
 
@@ -1185,7 +1297,16 @@ rc_session_view_reconnect (RcSessionView *self)
   self->remote_height = 0;
   g_hash_table_remove_all (self->pressed_keys);
   gtk_widget_queue_draw (GTK_WIDGET (self));
+  rc_session_view_update_initial_options (self);
   rc_session_view_start_engine (self);
+  if (self->engine != NULL)
+    {
+      RcRdpLayout layout;
+
+      rc_rdp_layout_single (&layout, self->options.width, self->options.height,
+                            self->options.scale_percent);
+      rc_rdp_engine_request_layout (self->engine, &layout);
+    }
 }
 
 void
