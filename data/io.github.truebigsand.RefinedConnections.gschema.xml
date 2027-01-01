@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="io.github.truebigsand.RefinedConnections" path="/io/github/truebigsand/RefinedConnections/">
+    <key name="window-width" type="i">
+      <default>360</default>
+      <summary>Main window width</summary>
+    </key>
+    <key name="window-height" type="i">
+      <default>560</default>
+      <summary>Main window height</summary>
+    </key>
+  </schema>
+</schemalist>

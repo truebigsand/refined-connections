@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Refined Connections
+Comment=Connect to remote desktops over RDP
+Exec=refined-connections
+Icon=io.github.truebigsand.RefinedConnections
+Terminal=false
+Type=Application
+Categories=GNOME;GTK;Network;RemoteAccess;
+StartupNotify=true

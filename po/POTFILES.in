@@ -1,0 +1,5 @@
+data/io.github.truebigsand.RefinedConnections.desktop.in
+data/ui/rc-window.ui
+src/rc-application.c
+src/rc-window.c
+src/main.c

@@ -1,0 +1,9 @@
+build*/
+*.o
+*.mo
+*.gmo
+compile_commands.json
+*.swp
+*.log
+tags
+po/*.pot
