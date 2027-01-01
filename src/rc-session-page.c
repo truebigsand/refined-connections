@@ -1,0 +1,370 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+
+#include "config.h"
+
+#include <glib/gi18n.h>
+
+#include "rc-session-page.h"
+#include "rc-session-view.h"
+
+typedef struct
+{
+  GtkWidget *overlay;
+  RcSessionView *view;
+  GtkWidget *status_box;
+  GtkWidget *status_page;
+  GtkWidget *spinner;
+  GtkWidget *button_row;
+  GtkWidget *toolbar;
+  gchar *title;
+
+  RcSessionPageCloseFunc close_func;
+  gpointer close_data;
+  GDestroyNotify close_destroy;
+} RcSessionPage;
+
+static void
+rc_session_page_free (gpointer data)
+{
+  RcSessionPage *page = data;
+
+  if (page->close_destroy != NULL)
+    page->close_destroy (page->close_data);
+  g_free (page->title);
+  g_free (page);
+}
+
+static void
+rc_session_page_request_close (RcSessionPage *page)
+{
+  if (page->close_func != NULL)
+    page->close_func (page->overlay, page->close_data);
+  else
+    rc_session_view_disconnect (page->view);
+}
+
+static void
+rc_session_page_set_connecting (RcSessionPage *page)
+{
+  adw_status_page_set_icon_name (ADW_STATUS_PAGE (page->status_page),
+                                 "network-wired-symbolic");
+  adw_status_page_set_title (ADW_STATUS_PAGE (page->status_page), _("Connecting…"));
+  adw_status_page_set_description (ADW_STATUS_PAGE (page->status_page), page->title);
+  gtk_widget_set_visible (page->spinner, TRUE);
+  gtk_spinner_start (GTK_SPINNER (page->spinner));
+  gtk_widget_set_visible (page->button_row, FALSE);
+  gtk_widget_set_visible (page->status_box, TRUE);
+}
+
+static void
+rc_session_page_set_connected (RcSessionPage *page)
+{
+  gtk_spinner_stop (GTK_SPINNER (page->spinner));
+  gtk_widget_set_visible (page->status_box, FALSE);
+}
+
+static void
+rc_session_page_set_disconnected (RcSessionPage *page,
+                                  guint          error,
+                                  const gchar   *detail)
+{
+  const gchar *icon_name = "network-error-symbolic";
+  const gchar *title = _("Connection Error");
+  const gchar *hint = _("The connection could not be established.");
+  g_autofree gchar *description = NULL;
+
+  switch ((RcRdpError) error)
+    {
+    case RC_RDP_ERROR_AUTH_FAILED:
+      icon_name = "dialog-password-symbolic";
+      title = _("Authentication Failed");
+      hint = _("Check the username, password and domain, then try again.");
+      break;
+    case RC_RDP_ERROR_CERTIFICATE:
+      icon_name = "security-high-symbolic";
+      title = _("Certificate Verification Failed");
+      hint = _("The server certificate could not be verified.");
+      break;
+    case RC_RDP_ERROR_CONNECT_FAILED:
+      icon_name = "network-offline-symbolic";
+      title = _("Connection Failed");
+      hint = _("Could not reach the remote computer.");
+      break;
+    case RC_RDP_ERROR_CANCELLED:
+      icon_name = "network-offline-symbolic";
+      title = _("Disconnected");
+      hint = _("The connection was closed.");
+      break;
+    case RC_RDP_ERROR_DISCONNECTED:
+      icon_name = "network-offline-symbolic";
+      title = _("Disconnected");
+      hint = _("The remote session has ended.");
+      break;
+    case RC_RDP_ERROR_NONE:
+    case RC_RDP_ERROR_OTHER:
+    default:
+      break;
+    }
+
+  if (detail != NULL && detail[0] != '\0')
+    description = g_strdup_printf ("%s\n%s", hint, detail);
+  else
+    description = g_strdup (hint);
+
+  gtk_spinner_stop (GTK_SPINNER (page->spinner));
+  gtk_widget_set_visible (page->spinner, FALSE);
+  adw_status_page_set_icon_name (ADW_STATUS_PAGE (page->status_page), icon_name);
+  adw_status_page_set_title (ADW_STATUS_PAGE (page->status_page), title);
+  adw_status_page_set_description (ADW_STATUS_PAGE (page->status_page), description);
+  gtk_widget_set_visible (page->button_row, TRUE);
+  gtk_widget_set_visible (page->status_box, TRUE);
+}
+
+static void
+rc_session_page_on_state_changed (RcSessionView *view,
+                                  guint          state,
+                                  gpointer       user_data)
+{
+  RcSessionPage *page = user_data;
+
+  (void) view;
+
+  if (state == RC_RDP_ENGINE_STATE_CONNECTING)
+    rc_session_page_set_connecting (page);
+  else if (state == RC_RDP_ENGINE_STATE_CONNECTED)
+    rc_session_page_set_connected (page);
+}
+
+static void
+rc_session_page_on_disconnected (RcSessionView *view,
+                                 guint          error,
+                                 const gchar   *detail,
+                                 gpointer       user_data)
+{
+  RcSessionPage *page = user_data;
+
+  (void) view;
+
+  rc_session_page_set_disconnected (page, error, detail);
+}
+
+static void
+rc_session_page_retry_clicked (GtkButton *button,
+                               gpointer   user_data)
+{
+  RcSessionPage *page = user_data;
+
+  (void) button;
+
+  rc_session_view_reconnect (page->view);
+}
+
+static void
+rc_session_page_fullscreen_clicked (GtkButton *button,
+                                    gpointer   user_data)
+{
+  RcSessionPage *page = user_data;
+  GtkRoot *root = gtk_widget_get_root (GTK_WIDGET (page->overlay));
+
+  (void) button;
+
+  if (root == NULL || !GTK_IS_WINDOW (root))
+    return;
+
+  if (gtk_window_is_fullscreen (GTK_WINDOW (root)))
+    gtk_window_unfullscreen (GTK_WINDOW (root));
+  else
+    gtk_window_fullscreen (GTK_WINDOW (root));
+}
+
+static void
+rc_session_page_ctrl_alt_del_clicked (GtkButton *button,
+                                      gpointer   user_data)
+{
+  RcSessionPage *page = user_data;
+
+  (void) button;
+
+  rc_session_view_send_ctrl_alt_del (page->view);
+}
+
+static void
+rc_session_page_disconnect_clicked (GtkButton *button,
+                                    gpointer   user_data)
+{
+  RcSessionPage *page = user_data;
+
+  (void) button;
+
+  rc_session_page_request_close (page);
+}
+
+static GtkWidget *
+rc_session_page_icon_button (const gchar *icon_name,
+                             const gchar *tooltip)
+{
+  GtkWidget *button = gtk_button_new_from_icon_name (icon_name);
+
+  gtk_widget_add_css_class (button, "flat");
+  gtk_widget_set_tooltip_text (button, tooltip);
+
+  return button;
+}
+
+GtkWidget *
+rc_session_page_new (const RcRdpOptions *options)
+{
+  RcSessionPage *page;
+  GtkWidget *overlay;
+  GtkWidget *status_page;
+  GtkWidget *child_box;
+  GtkWidget *toolbar;
+  GtkWidget *fullscreen_button;
+  GtkWidget *ctrl_alt_del_button;
+  GtkWidget *disconnect_button;
+  GtkWidget *retry_button;
+  GtkWidget *close_button;
+
+  g_return_val_if_fail (options != NULL, NULL);
+  g_return_val_if_fail (options->host != NULL, NULL);
+
+  page = g_new0 (RcSessionPage, 1);
+  page->title = g_strdup (options->host);
+
+  overlay = gtk_overlay_new ();
+  gtk_widget_set_hexpand (overlay, TRUE);
+  gtk_widget_set_vexpand (overlay, TRUE);
+  page->overlay = overlay;
+  g_object_set_data_full (G_OBJECT (overlay), "rc-session-page", page,
+                          rc_session_page_free);
+
+  page->view = RC_SESSION_VIEW (rc_session_view_new (options));
+  gtk_overlay_set_child (GTK_OVERLAY (overlay), GTK_WIDGET (page->view));
+
+  g_signal_connect (page->view, "state-changed",
+                    G_CALLBACK (rc_session_page_on_state_changed), page);
+  g_signal_connect (page->view, "disconnected",
+                    G_CALLBACK (rc_session_page_on_disconnected), page);
+
+  /* Status overlay */
+  page->status_box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+  gtk_widget_set_hexpand (page->status_box, TRUE);
+  gtk_widget_set_vexpand (page->status_box, TRUE);
+  gtk_widget_add_css_class (page->status_box, "background");
+
+  status_page = adw_status_page_new ();
+  gtk_widget_set_hexpand (status_page, TRUE);
+  gtk_widget_set_vexpand (status_page, TRUE);
+  page->status_page = status_page;
+
+  child_box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 18);
+  gtk_widget_set_halign (child_box, GTK_ALIGN_CENTER);
+
+  page->spinner = gtk_spinner_new ();
+  gtk_widget_set_size_request (page->spinner, 32, 32);
+  gtk_widget_set_halign (page->spinner, GTK_ALIGN_CENTER);
+  gtk_box_append (GTK_BOX (child_box), page->spinner);
+
+  page->button_row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
+  gtk_widget_set_halign (page->button_row, GTK_ALIGN_CENTER);
+
+  retry_button = gtk_button_new_with_label (_("Reconnect"));
+  gtk_widget_add_css_class (retry_button, "pill");
+  gtk_widget_add_css_class (retry_button, "suggested-action");
+  g_signal_connect (retry_button, "clicked",
+                    G_CALLBACK (rc_session_page_retry_clicked), page);
+  gtk_box_append (GTK_BOX (page->button_row), retry_button);
+
+  close_button = gtk_button_new_with_label (_("Close"));
+  gtk_widget_add_css_class (close_button, "pill");
+  g_signal_connect_swapped (close_button, "clicked",
+                            G_CALLBACK (rc_session_page_request_close), page);
+  gtk_box_append (GTK_BOX (page->button_row), close_button);
+
+  gtk_box_append (GTK_BOX (child_box), page->button_row);
+  adw_status_page_set_child (ADW_STATUS_PAGE (status_page), child_box);
+  gtk_box_append (GTK_BOX (page->status_box), status_page);
+  gtk_overlay_add_overlay (GTK_OVERLAY (overlay), page->status_box);
+
+  /* Floating toolbar */
+  toolbar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 4);
+  gtk_widget_set_halign (toolbar, GTK_ALIGN_CENTER);
+  gtk_widget_set_valign (toolbar, GTK_ALIGN_START);
+  gtk_widget_set_margin_top (toolbar, 6);
+  gtk_widget_add_css_class (toolbar, "osd");
+  gtk_widget_add_css_class (toolbar, "toolbar");
+  page->toolbar = toolbar;
+
+  fullscreen_button = rc_session_page_icon_button ("view-fullscreen-symbolic",
+                                                   _("Fullscreen"));
+  g_signal_connect (fullscreen_button, "clicked",
+                    G_CALLBACK (rc_session_page_fullscreen_clicked), page);
+  gtk_box_append (GTK_BOX (toolbar), fullscreen_button);
+
+  ctrl_alt_del_button = gtk_button_new_with_label ("Ctrl+Alt+Del");
+  gtk_widget_add_css_class (ctrl_alt_del_button, "flat");
+  gtk_widget_set_tooltip_text (ctrl_alt_del_button, _("Send Ctrl+Alt+Del"));
+  g_signal_connect (ctrl_alt_del_button, "clicked",
+                    G_CALLBACK (rc_session_page_ctrl_alt_del_clicked), page);
+  gtk_box_append (GTK_BOX (toolbar), ctrl_alt_del_button);
+
+  disconnect_button = rc_session_page_icon_button ("window-close-symbolic",
+                                                   _("Disconnect"));
+  g_signal_connect (disconnect_button, "clicked",
+                    G_CALLBACK (rc_session_page_disconnect_clicked), page);
+  gtk_box_append (GTK_BOX (toolbar), disconnect_button);
+
+  gtk_overlay_add_overlay (GTK_OVERLAY (overlay), toolbar);
+
+  rc_session_page_set_connecting (page);
+
+  return overlay;
+}
+
+void
+rc_session_page_set_close_handler (GtkWidget              *page_widget,
+                                   RcSessionPageCloseFunc  func,
+                                   gpointer                user_data,
+                                   GDestroyNotify          destroy)
+{
+  RcSessionPage *page;
+
+  g_return_if_fail (GTK_IS_WIDGET (page_widget));
+
+  page = g_object_get_data (G_OBJECT (page_widget), "rc-session-page");
+  g_return_if_fail (page != NULL);
+
+  if (page->close_destroy != NULL)
+    page->close_destroy (page->close_data);
+
+  page->close_func = func;
+  page->close_data = user_data;
+  page->close_destroy = destroy;
+}
+
+const gchar *
+rc_session_page_get_title (GtkWidget *page_widget)
+{
+  RcSessionPage *page;
+
+  g_return_val_if_fail (GTK_IS_WIDGET (page_widget), "");
+
+  page = g_object_get_data (G_OBJECT (page_widget), "rc-session-page");
+  g_return_val_if_fail (page != NULL, "");
+
+  return page->title;
+}
+
+void
+rc_session_page_close (GtkWidget *page_widget)
+{
+  RcSessionPage *page;
+
+  g_return_if_fail (GTK_IS_WIDGET (page_widget));
+
+  page = g_object_get_data (G_OBJECT (page_widget), "rc-session-page");
+  if (page == NULL)
+    return;
+
+  rc_session_view_disconnect (page->view);
+}

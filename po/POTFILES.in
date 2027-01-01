@@ -1,5 +1,9 @@
 data/io.github.truebigsand.RefinedConnections.desktop.in
+data/ui/rc-connect-dialog.ui
 data/ui/rc-window.ui
 src/rc-application.c
+src/rc-connect-dialog.c
+src/rc-session-page.c
+src/rc-session-view.c
 src/rc-window.c
 src/main.c

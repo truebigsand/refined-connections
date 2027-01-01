@@ -9,13 +9,62 @@
     <child>
       <object class="AdwToolbarView">
         <child type="top">
-          <object class="AdwHeaderBar"/>
+          <object class="AdwHeaderBar">
+            <child type="end">
+              <object class="GtkButton" id="new_connection_button">
+                <property name="icon-name">list-add-symbolic</property>
+                <property name="tooltip-text" translatable="yes">New Connection</property>
+                <property name="action-name">win.new-connection</property>
+              </object>
+            </child>
+          </object>
         </child>
         <property name="content">
-          <object class="AdwStatusPage">
-            <property name="icon-name">network-wired-symbolic</property>
-            <property name="title" translatable="yes">No Connections Yet</property>
-            <property name="description" translatable="yes">Add an RDP connection to get started.</property>
+          <object class="GtkStack" id="stack">
+            <property name="transition-type">crossfade</property>
+            <child>
+              <object class="GtkStackPage">
+                <property name="name">empty</property>
+                <property name="child">
+                  <object class="AdwStatusPage" id="empty_page">
+                    <property name="icon-name">network-wired-symbolic</property>
+                    <property name="title" translatable="yes">No Connections Yet</property>
+                    <property name="description" translatable="yes">Add an RDP connection to get started.</property>
+                    <child>
+                      <object class="GtkButton">
+                        <property name="label" translatable="yes">New Connection</property>
+                        <property name="action-name">win.new-connection</property>
+                        <property name="halign">center</property>
+                        <style>
+                          <class name="pill"/>
+                          <class name="suggested-action"/>
+                        </style>
+                      </object>
+                    </child>
+                  </object>
+                </property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkStackPage">
+                <property name="name">sessions</property>
+                <property name="child">
+                  <object class="GtkBox">
+                    <property name="orientation">vertical</property>
+                    <child>
+                      <object class="AdwTabBar" id="tab_bar">
+                        <property name="autohide">true</property>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="AdwTabView" id="tab_view">
+                        <property name="vexpand">true</property>
+                      </object>
+                    </child>
+                  </object>
+                </property>
+              </object>
+            </child>
           </object>
         </property>
       </object>

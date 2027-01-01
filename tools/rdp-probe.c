@@ -1,0 +1,286 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * Headless development probe for the RDP engine.
+ *
+ * Environment variables:
+ *   RC_RDP_HOST           server host (required)
+ *   RC_RDP_PORT           server port (default 3389)
+ *   RC_RDP_USER           username
+ *   RC_RDP_PASS           password
+ *   RC_RDP_DOMAIN         domain (optional)
+ *   RC_RDP_WIDTH          initial width (default 1280)
+ *   RC_RDP_HEIGHT         initial height (default 720)
+ *   RC_RDP_SECONDS        how long to stay connected (default 8)
+ *   RC_RDP_CERT           certificate decision: once (default), store, reject
+ *   RC_RDP_RESIZE_TEST    if set, exercise odd-width and real resize requests
+ *
+ * Passwords are never printed. Frame data is only counted.
+ */
+
+#include <glib.h>
+#include <gio/gio.h>
+
+#include "rdp/rdp-engine.h"
+
+typedef struct
+{
+  GMainLoop *loop;
+  RcRdpEngine *engine;
+  guint frame_count;
+  guint width;
+  guint height;
+  guint size_events;
+  guint max_send_seen;
+  gboolean connected;
+  gboolean resize_test;
+  gboolean resize_stage1_sent;
+  gboolean resize_stage2_sent;
+  guint odd_repeat_id;
+} Probe;
+
+static guint
+env_uint (const char *name,
+          guint       fallback)
+{
+  const char *value = g_getenv (name);
+  guint64 parsed;
+
+  if (value == NULL || value[0] == '\0')
+    return fallback;
+  parsed = g_ascii_strtoull (value, NULL, 10);
+  if (parsed == 0)
+    return fallback;
+  return (guint) parsed;
+}
+
+static void
+probe_request (Probe *probe,
+               gint   width,
+               gint   height,
+               gint   scale)
+{
+  RcRdpLayout layout;
+
+  rc_rdp_layout_single (&layout, width, height, scale);
+  rc_rdp_engine_request_layout (probe->engine, &layout);
+}
+
+static gboolean
+probe_resize_stage1 (gpointer data)
+{
+  Probe *probe = data;
+
+  probe->resize_stage1_sent = TRUE;
+  g_print ("PROBE: request 1600x900@100\n");
+  probe_request (probe, 1600, 900, 100);
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean
+probe_resize_stage2 (gpointer data)
+{
+  Probe *probe = data;
+
+  probe->resize_stage2_sent = TRUE;
+  g_print ("PROBE: request odd 1281x721@100 (normalizes to 1280x720)\n");
+  probe_request (probe, 1281, 721, 100);
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean
+probe_odd_repeat (gpointer data)
+{
+  Probe *probe = data;
+
+  /* Simulates a UI repeatedly reporting a one-pixel-different odd width.
+   * Engine-side normalization must collapse all of these into no new sends. */
+  probe_request (probe, 1281, 721, 100);
+  return G_SOURCE_CONTINUE;
+}
+
+static gboolean
+probe_finish_timeout (gpointer data)
+{
+  Probe *probe = data;
+
+  g_main_loop_quit (probe->loop);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+probe_on_certificate (RcRdpEngine  *engine,
+                      RcRdpCertInfo *info,
+                      gpointer      user_data)
+{
+  const char *policy = g_getenv ("RC_RDP_CERT");
+  RcRdpCertDecision decision = RC_RDP_CERT_ACCEPT_ONCE;
+
+  (void) user_data;
+
+  g_print ("PROBE: CERT host=%s port=%u changed=%s subject=\"%s\" issuer=\"%s\" fp=%s old_fp=%s\n",
+           info->host, (guint) info->port, info->changed ? "yes" : "no",
+           info->subject != NULL ? info->subject : "",
+           info->issuer != NULL ? info->issuer : "",
+           info->fingerprint != NULL ? info->fingerprint : "",
+           info->old_fingerprint != NULL ? info->old_fingerprint : "");
+
+  if (g_strcmp0 (policy, "reject") == 0)
+    decision = RC_RDP_CERT_REJECT;
+  else if (g_strcmp0 (policy, "store") == 0)
+    decision = RC_RDP_CERT_ACCEPT_STORE;
+
+  rc_rdp_engine_answer_certificate (engine, decision);
+}
+
+static void
+probe_on_state (RcRdpEngine *engine,
+                guint        state,
+                gpointer     user_data)
+{
+  Probe *probe = user_data;
+
+  (void) engine;
+
+  g_print ("PROBE: STATE %s\n",
+           state == RC_RDP_ENGINE_STATE_CONNECTING ? "connecting" :
+           state == RC_RDP_ENGINE_STATE_CONNECTED ? "connected" : "disconnected");
+
+  if (state == RC_RDP_ENGINE_STATE_CONNECTED && !probe->connected)
+    {
+      probe->connected = TRUE;
+      g_timeout_add_seconds (env_uint ("RC_RDP_SECONDS", 8), probe_finish_timeout, probe);
+      if (probe->resize_test)
+        {
+          g_timeout_add (1200, probe_resize_stage1, probe);
+          g_timeout_add (2600, probe_resize_stage2, probe);
+          probe->odd_repeat_id = g_timeout_add (3200, probe_odd_repeat, probe);
+          g_timeout_add (6200, probe_finish_timeout, probe);
+        }
+    }
+}
+
+static void
+probe_on_frame (RcRdpEngine *engine,
+                RcRdpFrame  *frame,
+                gpointer     user_data)
+{
+  Probe *probe = user_data;
+  gsize size;
+  const guint8 *data;
+
+  (void) engine;
+
+  probe->frame_count++;
+  probe->width = frame->width;
+  probe->height = frame->height;
+
+  if (probe->frame_count == 1 && frame->pixels != NULL)
+    {
+      data = g_bytes_get_data (frame->pixels, &size);
+      g_print ("PROBE: FRAME %ux%u stride=%u bytes=%" G_GSIZE_FORMAT " first_pixel=%02x%02x%02x%02x\n",
+               frame->width, frame->height, frame->stride, size,
+               data[0], data[1], data[2], data[3]);
+    }
+}
+
+static void
+probe_on_size (RcRdpEngine *engine,
+               guint        width,
+               guint        height,
+               gpointer     user_data)
+{
+  Probe *probe = user_data;
+
+  (void) engine;
+
+  probe->size_events++;
+  probe->max_send_seen = probe->size_events;
+  g_print ("PROBE: SIZE %ux%u (event %u)\n", width, height, probe->size_events);
+}
+
+static void
+probe_on_disconnected (RcRdpEngine *engine,
+                       guint        error,
+                       const gchar *detail,
+                       gpointer     user_data)
+{
+  Probe *probe = user_data;
+
+  (void) engine;
+
+  g_print ("PROBE: DISCONNECTED error=%u detail=%s\n", error,
+           detail != NULL ? detail : "");
+  g_main_loop_quit (probe->loop);
+}
+
+int
+main (int   argc,
+      char **argv)
+{
+  Probe probe = { 0 };
+  RcRdpOptions options;
+  const char *host = g_getenv ("RC_RDP_HOST");
+  g_autoptr (RcRdpEngine) engine = NULL;
+
+  (void) argc;
+  (void) argv;
+
+  if (host == NULL || host[0] == '\0')
+    {
+      g_printerr ("RC_RDP_HOST is required\n");
+      return 2;
+    }
+
+  rc_rdp_options_init (&options);
+  options.host = g_strdup (host);
+  options.port = (guint16) env_uint ("RC_RDP_PORT", 3389);
+  options.username = g_strdup (g_getenv ("RC_RDP_USER"));
+  options.password = g_strdup (g_getenv ("RC_RDP_PASS"));
+  options.domain = g_strdup (g_getenv ("RC_RDP_DOMAIN"));
+  options.width = env_uint ("RC_RDP_WIDTH", 1280);
+  options.height = env_uint ("RC_RDP_HEIGHT", 720);
+  options.scale_percent = 100;
+  options.redirect_clipboard = FALSE;
+  options.audio_output = FALSE;
+  options.audio_input = FALSE;
+
+  probe.loop = g_main_loop_new (NULL, FALSE);
+  probe.resize_test = g_getenv ("RC_RDP_RESIZE_TEST") != NULL;
+  engine = rc_rdp_engine_new (&options);
+  rc_rdp_options_clear (&options);
+  if (engine == NULL)
+    return 2;
+
+  probe.engine = engine;
+
+  g_signal_connect (engine, "certificate-verify",
+                    G_CALLBACK (probe_on_certificate), &probe);
+  g_signal_connect (engine, "state-changed",
+                    G_CALLBACK (probe_on_state), &probe);
+  g_signal_connect (engine, "frame-ready",
+                    G_CALLBACK (probe_on_frame), &probe);
+  g_signal_connect (engine, "desktop-size-changed",
+                    G_CALLBACK (probe_on_size), &probe);
+  g_signal_connect (engine, "disconnected",
+                    G_CALLBACK (probe_on_disconnected), &probe);
+
+  rc_rdp_engine_start (engine);
+  g_timeout_add_seconds (env_uint ("RC_RDP_SECONDS", 8) + 20,
+                         probe_finish_timeout, &probe);
+
+  g_main_loop_run (probe.loop);
+
+  if (probe.odd_repeat_id != 0)
+    g_source_remove (probe.odd_repeat_id);
+
+  rc_rdp_engine_stop (engine);
+  g_clear_object (&engine);
+
+  g_print ("PROBE: SUMMARY frames=%u last=%ux%u size_events=%u connected=%s\n",
+           probe.frame_count, probe.width, probe.height, probe.size_events,
+           probe.connected ? "yes" : "no");
+
+  g_main_loop_unref (probe.loop);
+
+  return (probe.connected && probe.frame_count > 0) ? 0 : 1;
+}

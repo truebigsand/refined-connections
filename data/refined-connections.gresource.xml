@@ -2,6 +2,7 @@
 <gresources>
   <gresource prefix="/io/github/truebigsand/RefinedConnections">
     <file preprocess="xml-stripblanks" alias="ui/rc-window.ui">ui/rc-window.ui</file>
+    <file preprocess="xml-stripblanks" alias="ui/rc-connect-dialog.ui">ui/rc-connect-dialog.ui</file>
     <file>icons/scalable/apps/io.github.truebigsand.RefinedConnections.svg</file>
   </gresource>
 </gresources>

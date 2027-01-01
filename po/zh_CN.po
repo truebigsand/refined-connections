@@ -21,9 +21,45 @@ msgid "Refined Connections"
 msgstr "远程桌面"
 
 #: data/io.github.truebigsand.RefinedConnections.desktop.in
-#. Translators: description shown in the application launcher
 msgid "Connect to remote desktops over RDP"
 msgstr "通过 RDP 连接远程桌面"
+
+#: data/ui/rc-connect-dialog.ui
+#: data/ui/rc-window.ui
+msgid "New Connection"
+msgstr "新建连接"
+
+#: data/ui/rc-connect-dialog.ui
+msgid "Cancel"
+msgstr "取消"
+
+#: data/ui/rc-connect-dialog.ui
+msgid "Connect"
+msgstr "连接"
+
+#: data/ui/rc-connect-dialog.ui
+msgid "Server"
+msgstr "服务器"
+
+#: data/ui/rc-connect-dialog.ui
+msgid "Host"
+msgstr "主机"
+
+#: data/ui/rc-connect-dialog.ui
+msgid "Port"
+msgstr "端口"
+
+#: data/ui/rc-connect-dialog.ui
+msgid "Username"
+msgstr "用户名"
+
+#: data/ui/rc-connect-dialog.ui
+msgid "Password"
+msgstr "密码"
+
+#: data/ui/rc-connect-dialog.ui
+msgid "Domain (optional)"
+msgstr "域（可选）"
 
 #: data/ui/rc-window.ui
 msgid "No Connections Yet"
@@ -32,3 +68,138 @@ msgstr "尚无连接"
 #: data/ui/rc-window.ui
 msgid "Add an RDP connection to get started."
 msgstr "添加一个 RDP 连接以开始使用。"
+
+#: src/rc-session-page.c
+msgid "Connecting…"
+msgstr "正在连接…"
+
+#: src/rc-session-page.c
+msgid "Connection Error"
+msgstr "连接出错"
+
+#: src/rc-session-page.c
+msgid "The connection could not be established."
+msgstr "无法建立连接。"
+
+#: src/rc-session-page.c
+msgid "Authentication Failed"
+msgstr "身份验证失败"
+
+#: src/rc-session-page.c
+msgid "Check the username, password and domain, then try again."
+msgstr "请检查用户名、密码和域，然后重试。"
+
+#: src/rc-session-page.c
+msgid "Certificate Verification Failed"
+msgstr "证书验证失败"
+
+#: src/rc-session-page.c
+msgid "The server certificate could not be verified."
+msgstr "无法验证服务器证书。"
+
+#: src/rc-session-page.c
+msgid "Connection Failed"
+msgstr "连接失败"
+
+#: src/rc-session-page.c
+msgid "Could not reach the remote computer."
+msgstr "无法连接到远程计算机。"
+
+#: src/rc-session-page.c
+msgid "Disconnected"
+msgstr "已断开连接"
+
+#: src/rc-session-page.c
+msgid "The connection was closed."
+msgstr "连接已关闭。"
+
+#: src/rc-session-page.c
+msgid "The remote session has ended."
+msgstr "远程会话已结束。"
+
+#: src/rc-session-page.c
+msgid "Reconnect"
+msgstr "重新连接"
+
+#: src/rc-session-page.c
+msgid "Close"
+msgstr "关闭"
+
+#: src/rc-session-page.c
+msgid "Fullscreen"
+msgstr "全屏"
+
+#: src/rc-session-page.c
+msgid "Send Ctrl+Alt+Del"
+msgstr "发送 Ctrl+Alt+Del"
+
+#: src/rc-session-page.c
+msgid "Disconnect"
+msgstr "断开连接"
+
+#: src/rc-session-view.c
+msgid "Server Certificate Changed"
+msgstr "服务器证书已更改"
+
+#: src/rc-session-view.c
+#, c-format
+msgid ""
+"The certificate presented by <b>%s</b> has changed.\n"
+"\n"
+"This may indicate a machine-in-the-middle attack. Only continue if you trust "
+"the new certificate.\n"
+"\n"
+"Old fingerprint:\n"
+"<tt>%s</tt>\n"
+"\n"
+"New fingerprint:\n"
+"<tt>%s</tt>"
+msgstr ""
+"<b>%s</b> 出示的证书已发生变化。\n"
+"\n"
+"这可能意味着存在中间人攻击。仅当你信任新证书时才继续。\n"
+"\n"
+"旧指纹：\n"
+"<tt>%s</tt>\n"
+"\n"
+"新指纹：\n"
+"<tt>%s</tt>"
+
+#: src/rc-session-view.c
+msgid "New Server Certificate"
+msgstr "新服务器证书"
+
+#: src/rc-session-view.c
+#, c-format
+msgid ""
+"<b>%s</b> presented a certificate that is not trusted yet.\n"
+"\n"
+"Subject: %s\n"
+"Issuer: %s\n"
+"\n"
+"SHA-256 fingerprint:\n"
+"<tt>%s</tt>\n"
+"\n"
+"Verify this fingerprint with the server administrator before trusting it."
+msgstr ""
+"<b>%s</b> 出示了一个尚未被信任的证书。\n"
+"\n"
+"主题：%s\n"
+"颁发者：%s\n"
+"\n"
+"SHA-256 指纹：\n"
+"<tt>%s</tt>\n"
+"\n"
+"信任此证书前，请先与服务器管理员核对该指纹。"
+
+#: src/rc-session-view.c
+msgid "Reject"
+msgstr "拒绝"
+
+#: src/rc-session-view.c
+msgid "Accept Once"
+msgstr "仅本次连接"
+
+#: src/rc-session-view.c
+msgid "Trust and Remember"
+msgstr "信任并记住"

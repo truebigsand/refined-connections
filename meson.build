@@ -23,7 +23,11 @@ config.set_quoted('VERSION', meson.project_version())
 configure_file(output: 'config.h', configuration: config)
 
 top_inc = include_directories('.')
+add_project_arguments('-DG_LOG_DOMAIN="refined-connections"',
+                      '-DWITHOUT_FREERDP_3x_DEPRECATED', language: 'c')
 
 subdir('data')
 subdir('src')
+subdir('tests')
+subdir('tools')
 subdir('po')

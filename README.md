@@ -2,7 +2,9 @@
 
 仿照 GNOME Connections，用 GTK4 + libadwaita 从零编写的远程桌面客户端，v1 优先支持 RDP。
 
-> 开发中：目前只有应用骨架，功能尚未实现。
+> 开发中：已完成 RDP 引擎核（真实 Windows 上验证了 NLA 登录、证书 TOFU、画面渲染、
+> 动态分辨率与奇偶宽度去重）和连接会话界面骨架；剪贴板、声音、映射盘、多屏、输入法
+> 等见下方目标列表。
 
 ## v1 目标功能
 
@@ -36,6 +38,17 @@ meson test -C build
 GSETTINGS_SCHEMA_DIR="$PWD/build/data" RC_LOCALEDIR="$PWD/build/po" \
   ./build/src/refined-connections
 ```
+
+## 测试
+
+- 单元测试：`meson test -C build`（布局规范化与奇偶宽度去重、键码表、UI 模板）。
+- 无头真机探针：`build/tools/rdp-probe`，不安装。通过环境变量提供连接参数：
+  `RC_RDP_HOST`、`RC_RDP_PORT`、`RC_RDP_USER`、`RC_RDP_PASS`、`RC_RDP_DOMAIN`、
+  `RC_RDP_SECONDS`、`RC_RDP_CERT`（`once`/`store`/`reject`）、
+  `RC_RDP_RESIZE_TEST=1`。探针只打印状态、证书信息和帧统计，不打印密码。
+- 需忽略桌面代理环境变量：引擎固定设置 `FreeRDP_ProxyType=PROXY_TYPE_IGNORE`，
+  不会因为 `http(s)_proxy` 改走代理。
+- 验收记录见 [docs/acceptance.md](docs/acceptance.md)。
 
 ## 许可证
 

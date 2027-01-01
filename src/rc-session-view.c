@@ -1,0 +1,788 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+
+#include "config.h"
+
+#include <glib/gi18n.h>
+
+#include "rc-session-view.h"
+#include "rdp/rdp-input.h"
+
+#ifdef GDK_WINDOWING_X11
+#include <gdk/x11/gdkx.h>
+#endif
+
+struct _RcSessionView
+{
+  GtkWidget parent_instance;
+
+  RcRdpOptions options;
+  RcRdpEngine *engine;
+
+  GdkTexture *texture;
+  guint remote_width;
+  guint remote_height;
+
+  GHashTable *pressed_keys; /* set of pressed scancodes */
+
+  guint layout_timeout_id;
+
+  gdouble last_pointer_x;
+  gdouble last_pointer_y;
+  gboolean pointer_valid;
+
+  gdouble scroll_acc_x;
+  gdouble scroll_acc_y;
+};
+
+G_DEFINE_FINAL_TYPE (RcSessionView, rc_session_view, GTK_TYPE_WIDGET)
+
+enum
+{
+  SIGNAL_STATE_CHANGED,
+  SIGNAL_DISCONNECTED,
+  N_SIGNALS,
+};
+
+static guint signals[N_SIGNALS];
+
+/* ------------------------------------------------------------------------- */
+/* Options helper                                                            */
+/* ------------------------------------------------------------------------- */
+
+static void
+rc_session_view_copy_options (RcSessionView      *self,
+                              const RcRdpOptions *src)
+{
+  memset (&self->options, 0, sizeof (self->options));
+  self->options.port = src->port;
+  self->options.width = src->width;
+  self->options.height = src->height;
+  self->options.scale_percent = src->scale_percent;
+  self->options.redirect_clipboard = src->redirect_clipboard;
+  self->options.audio_output = src->audio_output;
+  self->options.audio_input = src->audio_input;
+
+  self->options.host = g_strdup (src->host);
+  self->options.username = g_strdup (src->username);
+  self->options.domain = g_strdup (src->domain);
+  self->options.password = g_strdup (src->password);
+  self->options.drive_path = g_strdup (src->drive_path);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Certificate dialog                                                        */
+/* ------------------------------------------------------------------------- */
+
+static void
+rc_session_view_cert_answer (GObject           *dialog,
+                             RcRdpCertDecision  decision)
+{
+  RcRdpEngine *engine;
+
+  if (GPOINTER_TO_INT (g_object_get_data (dialog, "rc-answered")))
+    return;
+
+  g_object_set_data (dialog, "rc-answered", GINT_TO_POINTER (1));
+  engine = g_object_get_data (dialog, "rc-engine");
+  if (engine != NULL)
+    rc_rdp_engine_answer_certificate (engine, decision);
+}
+
+static void
+rc_session_view_cert_response (AdwAlertDialog *dialog,
+                               const gchar    *response,
+                               gpointer        user_data)
+{
+  (void) user_data;
+
+  if (g_strcmp0 (response, "store") == 0)
+    rc_session_view_cert_answer (G_OBJECT (dialog), RC_RDP_CERT_ACCEPT_STORE);
+  else if (g_strcmp0 (response, "once") == 0)
+    rc_session_view_cert_answer (G_OBJECT (dialog), RC_RDP_CERT_ACCEPT_ONCE);
+  else
+    rc_session_view_cert_answer (G_OBJECT (dialog), RC_RDP_CERT_REJECT);
+}
+
+static void
+rc_session_view_cert_closed (AdwDialog *dialog,
+                             gpointer   user_data)
+{
+  (void) user_data;
+
+  rc_session_view_cert_answer (G_OBJECT (dialog), RC_RDP_CERT_REJECT);
+}
+
+static void
+rc_session_view_on_certificate_verify (RcRdpEngine  *engine,
+                                       RcRdpCertInfo *info,
+                                       RcSessionView *self)
+{
+  GtkRoot *root = gtk_widget_get_root (GTK_WIDGET (self));
+  g_autofree gchar *host_esc = NULL;
+  g_autofree gchar *subject_esc = NULL;
+  g_autofree gchar *issuer_esc = NULL;
+  g_autofree gchar *fp_esc = NULL;
+  g_autofree gchar *old_fp_esc = NULL;
+  g_autofree gchar *body = NULL;
+  const gchar *heading;
+  AdwDialog *dialog;
+
+  if (root == NULL)
+    {
+      rc_rdp_engine_answer_certificate (engine, RC_RDP_CERT_REJECT);
+      return;
+    }
+
+  host_esc = g_markup_escape_text (info->host != NULL ? info->host : "", -1);
+  subject_esc = g_markup_escape_text (info->subject != NULL ? info->subject : "", -1);
+  issuer_esc = g_markup_escape_text (info->issuer != NULL ? info->issuer : "", -1);
+  fp_esc = g_markup_escape_text (info->fingerprint != NULL ? info->fingerprint : "", -1);
+
+  if (info->changed)
+    {
+      heading = _("Server Certificate Changed");
+      old_fp_esc = g_markup_escape_text (info->old_fingerprint != NULL ? info->old_fingerprint : "", -1);
+      body = g_strdup_printf (
+        _("The certificate presented by <b>%s</b> has changed.\n\n"
+          "This may indicate a machine-in-the-middle attack. Only continue if you trust the new certificate.\n\n"
+          "Old fingerprint:\n<tt>%s</tt>\n\n"
+          "New fingerprint:\n<tt>%s</tt>"),
+        host_esc, old_fp_esc, fp_esc);
+    }
+  else
+    {
+      heading = _("New Server Certificate");
+      body = g_strdup_printf (
+        _("<b>%s</b> presented a certificate that is not trusted yet.\n\n"
+          "Subject: %s\nIssuer: %s\n\n"
+          "SHA-256 fingerprint:\n<tt>%s</tt>\n\n"
+          "Verify this fingerprint with the server administrator before trusting it."),
+        host_esc, subject_esc, issuer_esc, fp_esc);
+    }
+
+  dialog = adw_alert_dialog_new (heading, body);
+  adw_alert_dialog_add_responses (ADW_ALERT_DIALOG (dialog),
+                                  "reject", _("Reject"),
+                                  "once", _("Accept Once"),
+                                  "store", _("Trust and Remember"),
+                                  NULL);
+  adw_alert_dialog_set_response_appearance (ADW_ALERT_DIALOG (dialog), "store",
+                                            info->changed ? ADW_RESPONSE_DESTRUCTIVE
+                                                          : ADW_RESPONSE_SUGGESTED);
+  adw_alert_dialog_set_default_response (ADW_ALERT_DIALOG (dialog),
+                                         info->changed ? "reject" : "store");
+  adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "reject");
+
+  g_object_set_data_full (G_OBJECT (dialog), "rc-engine",
+                          g_object_ref (engine), g_object_unref);
+  g_signal_connect (dialog, "response",
+                    G_CALLBACK (rc_session_view_cert_response), NULL);
+  g_signal_connect (dialog, "closed",
+                    G_CALLBACK (rc_session_view_cert_closed), NULL);
+
+  adw_dialog_present (dialog, GTK_WIDGET (root));
+}
+
+/* ------------------------------------------------------------------------- */
+/* Engine wiring                                                             */
+/* ------------------------------------------------------------------------- */
+
+static void
+rc_session_view_on_frame (RcRdpEngine  *engine,
+                          RcRdpFrame   *frame,
+                          RcSessionView *self)
+{
+  GdkTexture *texture;
+
+  (void) engine;
+
+  if (frame->pixels == NULL || frame->width == 0 || frame->height == 0)
+    return;
+
+  texture = gdk_memory_texture_new (frame->width, frame->height,
+                                    GDK_MEMORY_B8G8R8A8,
+                                    g_bytes_ref (frame->pixels),
+                                    frame->stride);
+  g_clear_object (&self->texture);
+  self->texture = texture;
+  self->remote_width = frame->width;
+  self->remote_height = frame->height;
+  gtk_widget_queue_draw (GTK_WIDGET (self));
+}
+
+static void
+rc_session_view_on_desktop_size (RcRdpEngine  *engine,
+                                 guint         width,
+                                 guint         height,
+                                 RcSessionView *self)
+{
+  (void) engine;
+
+  self->remote_width = width;
+  self->remote_height = height;
+}
+
+static void
+rc_session_view_on_state_changed (RcRdpEngine  *engine,
+                                  guint         state,
+                                  RcSessionView *self)
+{
+  (void) engine;
+
+  g_signal_emit (self, signals[SIGNAL_STATE_CHANGED], 0, state);
+}
+
+static void
+rc_session_view_on_disconnected (RcRdpEngine  *engine,
+                                 guint         error,
+                                 const gchar  *detail,
+                                 RcSessionView *self)
+{
+  (void) engine;
+
+  g_signal_emit (self, signals[SIGNAL_DISCONNECTED], 0, error,
+                 detail != NULL ? detail : "");
+}
+
+static void
+rc_session_view_stop_engine (RcSessionView *self)
+{
+  RcRdpEngine *engine = self->engine;
+
+  if (engine == NULL)
+    return;
+
+  self->engine = NULL;
+  g_signal_handlers_disconnect_by_data (engine, self);
+  rc_rdp_engine_stop (engine);
+  g_object_unref (engine);
+}
+
+static void
+rc_session_view_start_engine (RcSessionView *self)
+{
+  RcRdpEngine *engine;
+
+  engine = rc_rdp_engine_new (&self->options);
+  if (engine == NULL)
+    return;
+
+  self->engine = engine;
+  g_signal_connect (engine, "frame-ready",
+                    G_CALLBACK (rc_session_view_on_frame), self);
+  g_signal_connect (engine, "desktop-size-changed",
+                    G_CALLBACK (rc_session_view_on_desktop_size), self);
+  g_signal_connect (engine, "certificate-verify",
+                    G_CALLBACK (rc_session_view_on_certificate_verify), self);
+  g_signal_connect (engine, "state-changed",
+                    G_CALLBACK (rc_session_view_on_state_changed), self);
+  g_signal_connect (engine, "disconnected",
+                    G_CALLBACK (rc_session_view_on_disconnected), self);
+
+  rc_rdp_engine_start (engine);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Layout requests                                                           */
+/* ------------------------------------------------------------------------- */
+
+static gint
+rc_session_view_monitor_scale (RcSessionView *self)
+{
+  GtkRoot *root = gtk_widget_get_root (GTK_WIDGET (self));
+  GdkDisplay *display = gtk_widget_get_display (GTK_WIDGET (self));
+  GdkMonitor *monitor = NULL;
+
+  if (display == NULL)
+    return 1;
+
+  if (root != NULL && GTK_IS_NATIVE (root))
+    {
+      GdkSurface *surface = gtk_native_get_surface (GTK_NATIVE (root));
+
+      if (surface != NULL)
+        monitor = gdk_display_get_monitor_at_surface (display, surface);
+    }
+  if (monitor == NULL)
+    {
+      g_autoptr (GListModel) monitors = gdk_display_get_monitors (display);
+
+      if (monitors != NULL && g_list_model_get_n_items (monitors) > 0)
+        monitor = g_list_model_get_item (monitors, 0);
+      if (monitor != NULL)
+        {
+          gint scale = MAX (1, gdk_monitor_get_scale (monitor));
+
+          g_object_unref (monitor);
+          return scale;
+        }
+      return 1;
+    }
+
+  return MAX (1, gdk_monitor_get_scale (monitor));
+}
+
+static gboolean
+rc_session_view_layout_timeout (gpointer user_data)
+{
+  RcSessionView *self = RC_SESSION_VIEW (user_data);
+  int width = gtk_widget_get_width (GTK_WIDGET (self));
+  int height = gtk_widget_get_height (GTK_WIDGET (self));
+  int scale = rc_session_view_monitor_scale (self);
+  RcRdpLayout layout;
+
+  self->layout_timeout_id = 0;
+
+  if (width <= 0 || height <= 0 || self->engine == NULL)
+    return G_SOURCE_REMOVE;
+
+  rc_rdp_layout_single (&layout, width * scale, height * scale, scale * 100);
+  rc_rdp_engine_request_layout (self->engine, &layout);
+
+  return G_SOURCE_REMOVE;
+}
+
+static void
+rc_session_view_schedule_layout (RcSessionView *self)
+{
+  g_clear_handle_id (&self->layout_timeout_id, g_source_remove);
+  self->layout_timeout_id = g_timeout_add (150, rc_session_view_layout_timeout, self);
+}
+
+/* ------------------------------------------------------------------------- */
+/* GtkWidget vfuncs                                                          */
+/* ------------------------------------------------------------------------- */
+
+static void
+rc_session_view_size_allocate (GtkWidget *widget,
+                               int        width,
+                               int        height,
+                               int        baseline)
+{
+  RcSessionView *self = RC_SESSION_VIEW (widget);
+
+  GTK_WIDGET_CLASS (rc_session_view_parent_class)->size_allocate (widget, width, height, baseline);
+
+  if (width > 0 && height > 0)
+    rc_session_view_schedule_layout (self);
+}
+
+static void
+rc_session_view_snapshot (GtkWidget   *widget,
+                          GtkSnapshot *snapshot)
+{
+  RcSessionView *self = RC_SESSION_VIEW (widget);
+  int width = gtk_widget_get_width (widget);
+  int height = gtk_widget_get_height (widget);
+  const GdkRGBA black = { 0.0f, 0.0f, 0.0f, 1.0f };
+
+  if (width <= 0 || height <= 0)
+    return;
+
+  gtk_snapshot_append_color (snapshot, &black, &GRAPHENE_RECT_INIT (0, 0, width, height));
+
+  if (self->texture != NULL &&
+      gdk_texture_get_width (self->texture) > 0 &&
+      gdk_texture_get_height (self->texture) > 0)
+    gtk_snapshot_append_texture (snapshot, self->texture,
+                                 &GRAPHENE_RECT_INIT (0, 0, width, height));
+}
+
+/* ------------------------------------------------------------------------- */
+/* Input                                                                     */
+/* ------------------------------------------------------------------------- */
+
+static guint
+rc_session_view_normalize_keycode (guint keycode)
+{
+#ifdef GDK_WINDOWING_X11
+  GdkDisplay *display = gdk_display_get_default ();
+
+  if (display != NULL && GDK_IS_X11_DISPLAY (display))
+    return keycode >= 8 ? keycode - 8 : keycode;
+#endif
+
+  return keycode;
+}
+
+static gboolean
+rc_session_view_key_pressed (GtkEventControllerKey *controller,
+                             guint                  keyval,
+                             guint                  keycode,
+                             GdkModifierType        state,
+                             gpointer               user_data)
+{
+  RcSessionView *self = RC_SESSION_VIEW (user_data);
+  GdkEvent *event = gtk_event_controller_get_current_event (GTK_EVENT_CONTROLLER (controller));
+  guint hardware = event != NULL ? gdk_key_event_get_keycode (event) : keycode;
+  guint16 scancode;
+  gboolean repeat;
+
+  (void) keyval;
+  (void) state;
+
+  scancode = rc_rdp_scancode_from_evdev (rc_session_view_normalize_keycode (hardware));
+  if (scancode == 0)
+    return FALSE;
+
+  repeat = g_hash_table_contains (self->pressed_keys, GUINT_TO_POINTER (scancode));
+  if (!repeat)
+    g_hash_table_add (self->pressed_keys, GUINT_TO_POINTER (scancode));
+
+  if (self->engine != NULL)
+    rc_rdp_engine_send_key (self->engine, scancode, TRUE, repeat);
+
+  return TRUE;
+}
+
+static gboolean
+rc_session_view_key_released (GtkEventControllerKey *controller,
+                              guint                  keyval,
+                              guint                  keycode,
+                              GdkModifierType        state,
+                              gpointer               user_data)
+{
+  RcSessionView *self = RC_SESSION_VIEW (user_data);
+  GdkEvent *event = gtk_event_controller_get_current_event (GTK_EVENT_CONTROLLER (controller));
+  guint hardware = event != NULL ? gdk_key_event_get_keycode (event) : keycode;
+  guint16 scancode;
+
+  (void) keyval;
+  (void) state;
+
+  scancode = rc_rdp_scancode_from_evdev (rc_session_view_normalize_keycode (hardware));
+  if (scancode == 0)
+    return FALSE;
+
+  g_hash_table_remove (self->pressed_keys, GUINT_TO_POINTER (scancode));
+
+  if (self->engine != NULL)
+    rc_rdp_engine_send_key (self->engine, scancode, FALSE, FALSE);
+
+  return TRUE;
+}
+
+static void
+rc_session_view_release_all_keys (RcSessionView *self)
+{
+  GHashTableIter iter;
+  gpointer key;
+
+  if (self->engine != NULL)
+    {
+      g_hash_table_iter_init (&iter, self->pressed_keys);
+      while (g_hash_table_iter_next (&iter, &key, NULL))
+        rc_rdp_engine_send_key (self->engine, (guint16) GPOINTER_TO_UINT (key), FALSE, FALSE);
+    }
+
+  g_hash_table_remove_all (self->pressed_keys);
+}
+
+static void
+rc_session_view_focus_leave (GtkEventControllerFocus *controller,
+                             gpointer                 user_data)
+{
+  RcSessionView *self = RC_SESSION_VIEW (user_data);
+
+  (void) controller;
+
+  rc_session_view_release_all_keys (self);
+}
+
+static gboolean
+rc_session_view_map_coords (RcSessionView *self,
+                            gdouble        x,
+                            gdouble        y,
+                            guint16       *rx,
+                            guint16       *ry)
+{
+  int aw = gtk_widget_get_width (GTK_WIDGET (self));
+  int ah = gtk_widget_get_height (GTK_WIDGET (self));
+  gdouble px, py;
+
+  if (self->remote_width == 0 || self->remote_height == 0 || aw <= 0 || ah <= 0)
+    return FALSE;
+
+  px = CLAMP (x * (gdouble) self->remote_width / aw, 0.0, (gdouble) self->remote_width - 1.0);
+  py = CLAMP (y * (gdouble) self->remote_height / ah, 0.0, (gdouble) self->remote_height - 1.0);
+
+  *rx = (guint16) (px + 0.5);
+  *ry = (guint16) (py + 0.5);
+
+  return TRUE;
+}
+
+static guint
+rc_session_view_rdp_button (guint gdk_button)
+{
+  switch (gdk_button)
+    {
+    case GDK_BUTTON_PRIMARY:
+      return 1; /* left */
+    case GDK_BUTTON_SECONDARY:
+      return 2; /* right */
+    case GDK_BUTTON_MIDDLE:
+      return 4; /* middle */
+    default:
+      return 0;
+    }
+}
+
+static void
+rc_session_view_click_pressed (GtkGestureClick *gesture,
+                               gint             n_press,
+                               gdouble          x,
+                               gdouble          y,
+                               gpointer         user_data)
+{
+  RcSessionView *self = RC_SESSION_VIEW (user_data);
+  guint button = rc_session_view_rdp_button (gtk_gesture_single_get_current_button (GTK_GESTURE_SINGLE (gesture)));
+  guint16 rx, ry;
+
+  (void) n_press;
+
+  gtk_widget_grab_focus (GTK_WIDGET (self));
+  self->last_pointer_x = x;
+  self->last_pointer_y = y;
+  self->pointer_valid = TRUE;
+
+  if (button == 0 || self->engine == NULL)
+    return;
+  if (!rc_session_view_map_coords (self, x, y, &rx, &ry))
+    return;
+
+  rc_rdp_engine_send_mouse_button (self->engine, rx, ry, button, TRUE);
+}
+
+static void
+rc_session_view_click_released (GtkGestureClick *gesture,
+                                gint             n_press,
+                                gdouble          x,
+                                gdouble          y,
+                                gpointer         user_data)
+{
+  RcSessionView *self = RC_SESSION_VIEW (user_data);
+  guint button = rc_session_view_rdp_button (gtk_gesture_single_get_current_button (GTK_GESTURE_SINGLE (gesture)));
+  guint16 rx, ry;
+
+  (void) n_press;
+
+  self->last_pointer_x = x;
+  self->last_pointer_y = y;
+  self->pointer_valid = TRUE;
+
+  if (button == 0 || self->engine == NULL)
+    return;
+  if (!rc_session_view_map_coords (self, x, y, &rx, &ry))
+    return;
+
+  rc_rdp_engine_send_mouse_button (self->engine, rx, ry, button, FALSE);
+}
+
+static void
+rc_session_view_motion (GtkEventControllerMotion *controller,
+                        gdouble                   x,
+                        gdouble                   y,
+                        gpointer                  user_data)
+{
+  RcSessionView *self = RC_SESSION_VIEW (user_data);
+  guint16 rx, ry;
+
+  (void) controller;
+
+  self->last_pointer_x = x;
+  self->last_pointer_y = y;
+  self->pointer_valid = TRUE;
+
+  if (self->engine == NULL)
+    return;
+  if (!rc_session_view_map_coords (self, x, y, &rx, &ry))
+    return;
+
+  rc_rdp_engine_send_mouse_move (self->engine, rx, ry);
+}
+
+static gboolean
+rc_session_view_scroll (GtkEventControllerScroll *controller,
+                        gdouble                   dx,
+                        gdouble                   dy,
+                        gpointer                  user_data)
+{
+  RcSessionView *self = RC_SESSION_VIEW (user_data);
+  guint16 rx, ry;
+  gint steps;
+
+  (void) controller;
+
+  if (self->engine == NULL || !self->pointer_valid)
+    return FALSE;
+  if (!rc_session_view_map_coords (self, self->last_pointer_x, self->last_pointer_y, &rx, &ry))
+    return FALSE;
+
+  self->scroll_acc_y += dy;
+  self->scroll_acc_x += dx;
+
+  if (ABS (self->scroll_acc_y) >= 1.0)
+    {
+      steps = (gint) self->scroll_acc_y;
+      self->scroll_acc_y -= steps;
+      /* GTK: positive dy scrolls down; RDP: negative rotation scrolls down. */
+      rc_rdp_engine_send_mouse_wheel (self->engine, rx, ry, -steps * 120, FALSE);
+    }
+
+  if (ABS (self->scroll_acc_x) >= 1.0)
+    {
+      steps = (gint) self->scroll_acc_x;
+      self->scroll_acc_x -= steps;
+      rc_rdp_engine_send_mouse_wheel (self->engine, rx, ry, steps * 120, TRUE);
+    }
+
+  return TRUE;
+}
+
+/* ------------------------------------------------------------------------- */
+/* GObject                                                                   */
+/* ------------------------------------------------------------------------- */
+
+static void
+rc_session_view_dispose (GObject *object)
+{
+  RcSessionView *self = RC_SESSION_VIEW (object);
+
+  g_clear_handle_id (&self->layout_timeout_id, g_source_remove);
+  rc_session_view_stop_engine (self);
+
+  G_OBJECT_CLASS (rc_session_view_parent_class)->dispose (object);
+}
+
+static void
+rc_session_view_finalize (GObject *object)
+{
+  RcSessionView *self = RC_SESSION_VIEW (object);
+
+  g_clear_object (&self->texture);
+  g_clear_pointer (&self->pressed_keys, g_hash_table_unref);
+  rc_rdp_options_clear (&self->options);
+
+  G_OBJECT_CLASS (rc_session_view_parent_class)->finalize (object);
+}
+
+static void
+rc_session_view_class_init (RcSessionViewClass *klass)
+{
+  GObjectClass *object_class = G_OBJECT_CLASS (klass);
+  GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
+
+  object_class->dispose = rc_session_view_dispose;
+  object_class->finalize = rc_session_view_finalize;
+
+  widget_class->size_allocate = rc_session_view_size_allocate;
+  widget_class->snapshot = rc_session_view_snapshot;
+
+  signals[SIGNAL_STATE_CHANGED] =
+    g_signal_new ("state-changed",
+                  G_TYPE_FROM_CLASS (klass),
+                  G_SIGNAL_RUN_LAST,
+                  0, NULL, NULL, g_cclosure_marshal_generic,
+                  G_TYPE_NONE, 1, G_TYPE_UINT);
+
+  signals[SIGNAL_DISCONNECTED] =
+    g_signal_new ("disconnected",
+                  G_TYPE_FROM_CLASS (klass),
+                  G_SIGNAL_RUN_LAST,
+                  0, NULL, NULL, g_cclosure_marshal_generic,
+                  G_TYPE_NONE, 2, G_TYPE_UINT, G_TYPE_STRING);
+}
+
+static void
+rc_session_view_init (RcSessionView *self)
+{
+  GtkEventController *key_controller;
+  GtkEventController *focus_controller;
+  GtkGesture *click;
+  GtkEventController *motion;
+  GtkEventController *scroll;
+
+  gtk_widget_set_hexpand (GTK_WIDGET (self), TRUE);
+  gtk_widget_set_vexpand (GTK_WIDGET (self), TRUE);
+  gtk_widget_set_focusable (GTK_WIDGET (self), TRUE);
+  gtk_widget_set_overflow (GTK_WIDGET (self), GTK_OVERFLOW_HIDDEN);
+
+  self->pressed_keys = g_hash_table_new (g_direct_hash, g_direct_equal);
+
+  key_controller = gtk_event_controller_key_new ();
+  gtk_event_controller_set_propagation_phase (key_controller, GTK_PHASE_CAPTURE);
+  g_signal_connect (key_controller, "key-pressed",
+                    G_CALLBACK (rc_session_view_key_pressed), self);
+  g_signal_connect (key_controller, "key-released",
+                    G_CALLBACK (rc_session_view_key_released), self);
+  gtk_widget_add_controller (GTK_WIDGET (self), key_controller);
+
+  focus_controller = gtk_event_controller_focus_new ();
+  g_signal_connect (focus_controller, "leave",
+                    G_CALLBACK (rc_session_view_focus_leave), self);
+  gtk_widget_add_controller (GTK_WIDGET (self), focus_controller);
+
+  click = gtk_gesture_click_new ();
+  gtk_gesture_single_set_button (GTK_GESTURE_SINGLE (click), 0);
+  g_signal_connect (click, "pressed",
+                    G_CALLBACK (rc_session_view_click_pressed), self);
+  g_signal_connect (click, "released",
+                    G_CALLBACK (rc_session_view_click_released), self);
+  gtk_widget_add_controller (GTK_WIDGET (self), GTK_EVENT_CONTROLLER (click));
+
+  motion = gtk_event_controller_motion_new ();
+  g_signal_connect (motion, "motion",
+                    G_CALLBACK (rc_session_view_motion), self);
+  gtk_widget_add_controller (GTK_WIDGET (self), motion);
+
+  scroll = gtk_event_controller_scroll_new (GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
+  g_signal_connect (scroll, "scroll",
+                    G_CALLBACK (rc_session_view_scroll), self);
+  gtk_widget_add_controller (GTK_WIDGET (self), scroll);
+}
+
+RcSessionView *
+rc_session_view_new (const RcRdpOptions *options)
+{
+  RcSessionView *self;
+
+  g_return_val_if_fail (options != NULL, NULL);
+
+  self = g_object_new (RC_TYPE_SESSION_VIEW, NULL);
+  rc_session_view_copy_options (self, options);
+  rc_session_view_start_engine (self);
+
+  return self;
+}
+
+void
+rc_session_view_disconnect (RcSessionView *self)
+{
+  g_return_if_fail (RC_IS_SESSION_VIEW (self));
+
+  rc_session_view_stop_engine (self);
+}
+
+void
+rc_session_view_reconnect (RcSessionView *self)
+{
+  g_return_if_fail (RC_IS_SESSION_VIEW (self));
+
+  rc_session_view_stop_engine (self);
+  g_clear_object (&self->texture);
+  self->remote_width = 0;
+  self->remote_height = 0;
+  g_hash_table_remove_all (self->pressed_keys);
+  gtk_widget_queue_draw (GTK_WIDGET (self));
+  rc_session_view_start_engine (self);
+}
+
+void
+rc_session_view_send_ctrl_alt_del (RcSessionView *self)
+{
+  g_return_if_fail (RC_IS_SESSION_VIEW (self));
+
+  if (self->engine != NULL)
+    rc_rdp_engine_send_ctrl_alt_del (self->engine);
+}
