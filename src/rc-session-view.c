@@ -32,6 +32,9 @@ struct _RcSessionView
 
   gdouble scroll_acc_x;
   gdouble scroll_acc_y;
+
+  gchar *last_remote_text;
+  gchar **last_remote_files;
 };
 
 G_DEFINE_FINAL_TYPE (RcSessionView, rc_session_view, GTK_TYPE_WIDGET)
@@ -244,6 +247,147 @@ rc_session_view_on_disconnected (RcRdpEngine  *engine,
                  detail != NULL ? detail : "");
 }
 
+/* ------------------------------------------------------------------------- */
+/* Clipboard                                                                 */
+/* ------------------------------------------------------------------------- */
+
+static void
+rc_session_view_on_remote_text (RcRdpEngine  *engine,
+                                const gchar  *text,
+                                RcSessionView *self)
+{
+  GdkClipboard *clipboard;
+
+  (void) engine;
+
+  if (text == NULL || text[0] == '\0')
+    return;
+
+  g_free (self->last_remote_text);
+  self->last_remote_text = g_strdup (text);
+  g_strfreev (self->last_remote_files);
+  self->last_remote_files = NULL;
+
+  clipboard = gtk_widget_get_clipboard (GTK_WIDGET (self));
+  gdk_clipboard_set_text (clipboard, text);
+}
+
+static void
+rc_session_view_on_remote_files (RcRdpEngine  *engine,
+                                 gchar       **paths,
+                                 RcSessionView *self)
+{
+  GdkClipboard *clipboard;
+  GdkFileList *file_list;
+  GdkContentProvider *provider;
+  GFile **files;
+  guint n;
+
+  (void) engine;
+
+  if (paths == NULL || paths[0] == NULL)
+    return;
+
+  n = g_strv_length (paths);
+  g_strfreev (self->last_remote_files);
+  self->last_remote_files = g_strdupv (paths);
+  g_free (self->last_remote_text);
+  self->last_remote_text = NULL;
+
+  files = g_new0 (GFile *, n + 1);
+  for (guint i = 0; i < n; i++)
+    files[i] = g_file_new_for_path (paths[i]);
+
+  file_list = gdk_file_list_new_from_array (files, n);
+  provider = gdk_content_provider_new_typed (GDK_TYPE_FILE_LIST, file_list);
+  clipboard = gtk_widget_get_clipboard (GTK_WIDGET (self));
+  gdk_clipboard_set_content (clipboard, provider);
+
+  g_object_unref (provider);
+  g_object_unref (file_list);
+  for (guint i = 0; i < n; i++)
+    g_object_unref (files[i]);
+  g_free (files);
+}
+
+static void
+rc_session_view_clipboard_text_ready (GObject      *source,
+                                      GAsyncResult *result,
+                                      gpointer      user_data)
+{
+  RcSessionView *self = user_data;
+  g_autoptr (GError) error = NULL;
+  g_autofree gchar *text = gdk_clipboard_read_text_finish (GDK_CLIPBOARD (source),
+                                                           result, &error);
+
+  if (self->engine != NULL &&
+      !(text != NULL && self->last_remote_text != NULL &&
+        g_strcmp0 (text, self->last_remote_text) == 0))
+    rc_rdp_engine_set_local_clipboard (self->engine, text != NULL ? text : "", NULL);
+
+  g_object_unref (self);
+}
+
+static void
+rc_session_view_clipboard_files_ready (GObject      *source,
+                                       GAsyncResult *result,
+                                       gpointer      user_data)
+{
+  RcSessionView *self = user_data;
+  g_autoptr (GError) error = NULL;
+  const GValue *value = gdk_clipboard_read_value_finish (GDK_CLIPBOARD (source),
+                                                         result, &error);
+
+  if (value != NULL && G_VALUE_HOLDS (value, GDK_TYPE_FILE_LIST))
+    {
+      GdkFileList *file_list = g_value_get_boxed (value);
+      GSList *files = file_list != NULL ? gdk_file_list_get_files (file_list) : NULL;
+      guint n = g_slist_length (files);
+
+      if (n > 0)
+        {
+          g_auto (GStrv) paths = g_new0 (gchar *, n + 1);
+          guint i = 0;
+
+          for (GSList *l = files; l != NULL && i < n; l = l->next)
+            {
+              gchar *path = g_file_get_path (G_FILE (l->data));
+
+              if (path != NULL)
+                paths[i++] = path;
+            }
+          paths[i] = NULL;
+
+          if (i > 0)
+            {
+              if (self->engine != NULL &&
+                  !(self->last_remote_files != NULL &&
+                    g_strv_equal ((const gchar * const *) paths,
+                                  (const gchar * const *) self->last_remote_files)))
+                rc_rdp_engine_set_local_clipboard (self->engine, NULL,
+                                                   (gchar * const *) paths);
+              g_object_unref (self);
+              return;
+            }
+        }
+    }
+
+  gdk_clipboard_read_text_async (GDK_CLIPBOARD (source), NULL,
+                                 rc_session_view_clipboard_text_ready, self);
+}
+
+static void
+rc_session_view_clipboard_changed (GdkClipboard  *clipboard,
+                                   RcSessionView *self)
+{
+  if (self->engine == NULL)
+    return;
+
+  gdk_clipboard_read_value_async (clipboard, GDK_TYPE_FILE_LIST, G_PRIORITY_DEFAULT,
+                                  NULL, rc_session_view_clipboard_files_ready,
+                                  g_object_ref (self));
+}
+
 static void
 rc_session_view_stop_engine (RcSessionView *self)
 {
@@ -278,6 +422,10 @@ rc_session_view_start_engine (RcSessionView *self)
                     G_CALLBACK (rc_session_view_on_state_changed), self);
   g_signal_connect (engine, "disconnected",
                     G_CALLBACK (rc_session_view_on_disconnected), self);
+  g_signal_connect (engine, "remote-text",
+                    G_CALLBACK (rc_session_view_on_remote_text), self);
+  g_signal_connect (engine, "remote-files",
+                    G_CALLBACK (rc_session_view_on_remote_files), self);
 
   rc_rdp_engine_start (engine);
 }
@@ -662,6 +810,8 @@ rc_session_view_finalize (GObject *object)
 
   g_clear_object (&self->texture);
   g_clear_pointer (&self->pressed_keys, g_hash_table_unref);
+  g_clear_pointer (&self->last_remote_text, g_free);
+  g_clear_pointer (&self->last_remote_files, g_strfreev);
   rc_rdp_options_clear (&self->options);
 
   G_OBJECT_CLASS (rc_session_view_parent_class)->finalize (object);
@@ -740,6 +890,9 @@ rc_session_view_init (RcSessionView *self)
   g_signal_connect (scroll, "scroll",
                     G_CALLBACK (rc_session_view_scroll), self);
   gtk_widget_add_controller (GTK_WIDGET (self), scroll);
+
+  g_signal_connect_object (gtk_widget_get_clipboard (GTK_WIDGET (self)), "changed",
+                           G_CALLBACK (rc_session_view_clipboard_changed), self, 0);
 }
 
 RcSessionView *

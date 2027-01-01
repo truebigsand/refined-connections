@@ -19,6 +19,7 @@ struct _RcConnectDialog
   AdwSwitchRow *remember_switch;
   AdwSwitchRow *audio_output_switch;
   AdwSwitchRow *audio_input_switch;
+  AdwEntryRow *drive_row;
   GtkButton *connect_button;
   GtkButton *cancel_button;
 
@@ -123,6 +124,7 @@ rc_connect_dialog_class_init (RcConnectDialogClass *klass)
   gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, remember_switch);
   gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, audio_output_switch);
   gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, audio_input_switch);
+  gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, drive_row);
   gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, connect_button);
   gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, cancel_button);
 
@@ -194,6 +196,8 @@ rc_connect_dialog_new_for_edit (const RcConnection *connection)
   adw_switch_row_set_active (self->remember_switch, connection->remember_password);
   adw_switch_row_set_active (self->audio_output_switch, connection->audio_output);
   adw_switch_row_set_active (self->audio_input_switch, connection->audio_input);
+  gtk_editable_set_text (GTK_EDITABLE (self->drive_row),
+                         connection->drive_path != NULL ? connection->drive_path : "");
 
   return self;
 }
@@ -265,6 +269,14 @@ rc_connect_dialog_get_domain (RcConnectDialog *self)
   return rc_connect_dialog_text (GTK_EDITABLE (self->domain_row));
 }
 
+const gchar *
+rc_connect_dialog_get_drive_path (RcConnectDialog *self)
+{
+  g_return_val_if_fail (RC_IS_CONNECT_DIALOG (self), "");
+
+  return rc_connect_dialog_text (GTK_EDITABLE (self->drive_row));
+}
+
 gboolean
 rc_connect_dialog_get_remember_password (RcConnectDialog *self)
 {
@@ -297,11 +309,13 @@ rc_connect_dialog_fill_connection (RcConnectDialog *self,
   g_autofree gchar *name = NULL;
   g_autofree gchar *username = NULL;
   g_autofree gchar *domain = NULL;
+  g_autofree gchar *drive = NULL;
 
   g_return_if_fail (RC_IS_CONNECT_DIALOG (self));
   g_return_if_fail (conn != NULL);
 
   host = g_strstrip (g_strdup (rc_connect_dialog_get_host (self)));
+  drive = g_strstrip (g_strdup (rc_connect_dialog_get_drive_path (self)));
   name = g_strstrip (g_strdup (rc_connect_dialog_get_name (self)));
   username = g_strstrip (g_strdup (rc_connect_dialog_get_username (self)));
   domain = g_strstrip (g_strdup (rc_connect_dialog_get_domain (self)));
@@ -314,6 +328,8 @@ rc_connect_dialog_fill_connection (RcConnectDialog *self,
   conn->username = g_steal_pointer (&username);
   g_free (conn->domain);
   conn->domain = g_steal_pointer (&domain);
+  g_free (conn->drive_path);
+  conn->drive_path = drive[0] != '\0' ? g_steal_pointer (&drive) : NULL;
   conn->port = rc_connect_dialog_get_port (self);
   conn->remember_password = rc_connect_dialog_get_remember_password (self);
   conn->audio_output = rc_connect_dialog_get_audio_output (self);

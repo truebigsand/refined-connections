@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include <freerdp/client.h>
+#include <freerdp/client/cmdline.h>
 #include <freerdp/channels/channels.h>
 #include <freerdp/channels/disp.h>
 #include <freerdp/client/disp.h>
@@ -21,6 +22,7 @@
 #include <winpr/synch.h>
 
 #include "rc-cert-store.h"
+#include "rdp-clipboard.h"
 #include "rdp-engine.h"
 #include "rdp-input.h"
 
@@ -34,6 +36,8 @@ enum
   SIGNAL_FRAME_READY,
   SIGNAL_DESKTOP_SIZE_CHANGED,
   SIGNAL_DISCONNECTED,
+  SIGNAL_REMOTE_TEXT,
+  SIGNAL_REMOTE_FILES,
   N_SIGNALS,
 };
 
@@ -59,6 +63,7 @@ typedef enum
   CMD_MOUSE_WHEEL,
   CMD_CTRL_ALT_DEL,
   CMD_RESIZE,
+  CMD_CLIPBOARD_LOCAL,
 } RdpCmdType;
 
 typedef struct
@@ -100,6 +105,11 @@ typedef struct
     {
       RcRdpLayout layout;
     } resize;
+    struct
+    {
+      gchar *text;
+      gchar **files;
+    } clipboard;
   } u;
 } RdpCmd;
 
@@ -109,6 +119,7 @@ struct _RcRdpEngine
 
   RcRdpOptions options;
   RcCertStore *cert_store;
+  RcRdpClipboard *clipboard;
 
   GThread *thread;
   gboolean started;
@@ -427,6 +438,92 @@ rc_cert_prompt_idle (gpointer data)
   return G_SOURCE_REMOVE;
 }
 
+typedef struct
+{
+  RcRdpEngine *engine;
+  gchar *text;
+} RemoteTextEvent;
+
+static gboolean
+rc_remote_text_idle (gpointer data)
+{
+  RemoteTextEvent *event = data;
+
+  g_signal_emit (event->engine, signals[SIGNAL_REMOTE_TEXT], 0, event->text);
+  g_object_unref (event->engine);
+  g_free (event->text);
+  g_free (event);
+
+  return G_SOURCE_REMOVE;
+}
+
+static void
+rc_engine_clipboard_text (const gchar *text,
+                          gpointer     user_data)
+{
+  RcRdpEngine *self = user_data;
+  RemoteTextEvent *event;
+
+  if (text == NULL || text[0] == '\0')
+    return;
+
+  event = g_new0 (RemoteTextEvent, 1);
+  event->engine = g_object_ref (self);
+  event->text = g_strdup (text);
+  g_main_context_invoke_full (self->main_ctx, G_PRIORITY_DEFAULT,
+                              rc_remote_text_idle, event, NULL);
+}
+
+typedef struct
+{
+  RcRdpEngine *engine;
+  gchar **files;
+} RemoteFilesEvent;
+
+static gboolean
+rc_remote_files_idle (gpointer data)
+{
+  RemoteFilesEvent *event = data;
+
+  g_signal_emit (event->engine, signals[SIGNAL_REMOTE_FILES], 0, event->files);
+  g_object_unref (event->engine);
+  g_strfreev (event->files);
+  g_free (event);
+
+  return G_SOURCE_REMOVE;
+}
+
+static void
+rc_engine_clipboard_files (gchar   **paths,
+                           gpointer  user_data)
+{
+  RcRdpEngine *self = user_data;
+  RemoteFilesEvent *event;
+
+  if (paths == NULL || paths[0] == NULL)
+    return;
+
+  event = g_new0 (RemoteFilesEvent, 1);
+  event->engine = g_object_ref (self);
+  event->files = g_strdupv (paths);
+  g_main_context_invoke_full (self->main_ctx, G_PRIORITY_DEFAULT,
+                              rc_remote_files_idle, event, NULL);
+}
+
+static void
+rc_cmd_free (RdpCmd *cmd)
+{
+  if (cmd == NULL)
+    return;
+
+  if (cmd->type == CMD_CLIPBOARD_LOCAL)
+    {
+      g_free (cmd->u.clipboard.text);
+      g_strfreev (cmd->u.clipboard.files);
+    }
+  g_free (cmd);
+}
+
 static void
 rc_post_command (RcRdpEngine *self,
                  RdpCmd      *cmd)
@@ -672,6 +769,15 @@ rc_channel_connected (void                         *context,
   if (e == NULL)
     return;
 
+  if (strcmp (e->name, CLIPRDR_SVC_CHANNEL_NAME) == 0)
+    {
+      RcRdpEngine *self = rctx->engine;
+
+      if (self != NULL)
+        rc_rdp_clipboard_channel_connected (self->clipboard,
+                                            (CliprdrClientContext *) e->pInterface);
+    }
+
   if (strcmp (e->name, DISP_DVC_CHANNEL_NAME) == 0)
     {
       rctx->disp = (DispClientContext *) e->pInterface;
@@ -697,6 +803,14 @@ rc_channel_disconnected (void                            *context,
     {
       rctx->disp = NULL;
       rctx->disp_ready = FALSE;
+    }
+
+  if (strcmp (e->name, CLIPRDR_SVC_CHANNEL_NAME) == 0)
+    {
+      RcRdpEngine *self = rctx->engine;
+
+      if (self != NULL)
+        rc_rdp_clipboard_channel_disconnected (self->clipboard);
     }
 
   freerdp_client_OnChannelDisconnectedEventHandler (context, e);
@@ -1115,6 +1229,11 @@ rc_handle_command (RcRdpContext *rctx,
         rc_try_send_pending_layout (rctx);
       }
       break;
+
+    case CMD_CLIPBOARD_LOCAL:
+      rc_rdp_clipboard_set_local (self->clipboard, cmd->u.clipboard.text,
+                                  cmd->u.clipboard.files);
+      break;
     }
 }
 
@@ -1127,7 +1246,7 @@ rc_drain_commands (RcRdpContext *rctx)
   while ((cmd = g_async_queue_try_pop (self->queue)) != NULL)
     {
       rc_handle_command (rctx, cmd);
-      g_free (cmd);
+      rc_cmd_free (cmd);
     }
 }
 
@@ -1215,6 +1334,27 @@ rc_apply_settings (RcRdpEngine *self,
     return FALSE;
   if (!freerdp_settings_set_bool (settings, FreeRDP_AudioCapture, options->audio_input))
     return FALSE;
+  if (!freerdp_settings_set_uint32 (settings, FreeRDP_ClipboardFeatureMask,
+                                    CLIPRDR_FLAG_DEFAULT_MASK))
+    return FALSE;
+
+  if (options->drive_path != NULL && options->drive_path[0] != '\0')
+    {
+      if (g_file_test (options->drive_path, G_FILE_TEST_IS_DIR))
+        {
+          const char *params[] = { "drive", "share", options->drive_path };
+
+          if (!freerdp_client_add_device_channel (settings, G_N_ELEMENTS (params), params))
+            {
+              g_warning ("Failed to add drive redirection for %s", options->drive_path);
+              return FALSE;
+            }
+        }
+      else
+        {
+          g_warning ("Drive path %s is not a directory, ignoring", options->drive_path);
+        }
+    }
 
   return TRUE;
 }
@@ -1258,6 +1398,8 @@ rc_engine_thread (gpointer data)
 
   rctx = (RcRdpContext *) context;
   rctx->engine = self;
+  if (self->clipboard != NULL)
+    rc_rdp_clipboard_reset (self->clipboard);
 
   g_mutex_lock (&self->lock);
   self->context = context;
@@ -1377,6 +1519,9 @@ cleanup_context:
     self->context = NULL;
   g_mutex_unlock (&self->lock);
 
+  if (self->clipboard != NULL)
+    rc_rdp_clipboard_reset (self->clipboard);
+
   if (rctx != NULL)
     rctx->engine = NULL;
   rctx = NULL;
@@ -1416,6 +1561,7 @@ rc_rdp_engine_finalize (GObject *object)
     }
 
   g_clear_pointer (&self->cert_store, rc_cert_store_free);
+  g_clear_pointer (&self->clipboard, rc_rdp_clipboard_free);
   g_clear_pointer (&self->frame_buf, g_free);
   if (self->queue != NULL)
     {
@@ -1480,6 +1626,20 @@ rc_rdp_engine_class_init (RcRdpEngineClass *klass)
                   G_SIGNAL_RUN_LAST,
                   0, NULL, NULL, g_cclosure_marshal_generic,
                   G_TYPE_NONE, 2, G_TYPE_UINT, G_TYPE_STRING);
+
+  signals[SIGNAL_REMOTE_TEXT] =
+    g_signal_new ("remote-text",
+                  G_TYPE_FROM_CLASS (klass),
+                  G_SIGNAL_RUN_LAST,
+                  0, NULL, NULL, g_cclosure_marshal_generic,
+                  G_TYPE_NONE, 1, G_TYPE_STRING);
+
+  signals[SIGNAL_REMOTE_FILES] =
+    g_signal_new ("remote-files",
+                  G_TYPE_FROM_CLASS (klass),
+                  G_SIGNAL_RUN_LAST,
+                  0, NULL, NULL, g_cclosure_marshal_generic,
+                  G_TYPE_NONE, 1, G_TYPE_STRV);
 }
 
 static void
@@ -1492,8 +1652,10 @@ rc_rdp_engine_init (RcRdpEngine *self)
 
   rc_rdp_options_init (&self->options);
   self->cert_store = rc_cert_store_new ();
+  self->clipboard = rc_rdp_clipboard_new (rc_engine_clipboard_text,
+                                          rc_engine_clipboard_files, self);
   self->main_ctx = g_main_context_ref_thread_default ();
-  self->queue = g_async_queue_new_full (g_free);
+  self->queue = g_async_queue_new_full ((GDestroyNotify) rc_cmd_free);
   /* WinPR only implements manual-reset events. */
   self->wake_event = CreateEvent (NULL, TRUE, FALSE, NULL);
   self->state = RC_RDP_ENGINE_STATE_DISCONNECTED;
@@ -1739,5 +1901,21 @@ rc_rdp_engine_request_layout (RcRdpEngine       *self,
   cmd = g_new0 (RdpCmd, 1);
   cmd->type = CMD_RESIZE;
   cmd->u.resize.layout = *layout;
+  rc_post_command (self, cmd);
+}
+
+void
+rc_rdp_engine_set_local_clipboard (RcRdpEngine    *self,
+                                   const gchar    *text,
+                                   gchar * const  *files)
+{
+  RdpCmd *cmd;
+
+  g_return_if_fail (RC_IS_RDP_ENGINE (self));
+
+  cmd = g_new0 (RdpCmd, 1);
+  cmd->type = CMD_CLIPBOARD_LOCAL;
+  cmd->u.clipboard.text = g_strdup (text);
+  cmd->u.clipboard.files = files != NULL ? g_strdupv ((gchar **) files) : NULL;
   rc_post_command (self, cmd);
 }

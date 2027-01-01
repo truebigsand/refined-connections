@@ -33,6 +33,7 @@ rc_app_sources = files(
   'rc-connection-store.c',
   'rc-credential-store.c',
   'rdp/rdp-engine.c',
+  'rdp/rdp-clipboard.c',
 )
 
 rc_lib = static_library('rc-app',

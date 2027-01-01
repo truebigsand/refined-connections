@@ -110,4 +110,10 @@ void rc_rdp_engine_send_ctrl_alt_del (RcRdpEngine *self);
 void rc_rdp_engine_request_layout (RcRdpEngine       *self,
                                    const RcRdpLayout *layout);
 
+/* Local clipboard content changed (call on the main thread). text may be
+ * NULL; files is a NULL-terminated array of absolute paths or NULL. */
+void rc_rdp_engine_set_local_clipboard (RcRdpEngine    *self,
+                                        const gchar    *text,
+                                        gchar * const  *files);
+
 G_END_DECLS

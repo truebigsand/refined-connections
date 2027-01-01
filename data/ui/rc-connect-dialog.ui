@@ -93,6 +93,11 @@
                     <property name="title" translatable="yes">Share Microphone</property>
                   </object>
                 </child>
+                <child>
+                  <object class="AdwEntryRow" id="drive_row">
+                    <property name="title" translatable="yes">Mapped Folder (optional)</property>
+                  </object>
+                </child>
               </object>
             </child>
           </object>

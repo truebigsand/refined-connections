@@ -38,6 +38,49 @@ typedef struct
   guint odd_repeat_id;
 } Probe;
 
+static gboolean
+probe_clipboard_stage (gpointer data)
+{
+  Probe *probe = data;
+  const char *text = g_getenv ("RC_RDP_LOCAL_TEXT");
+  const char *file = g_getenv ("RC_RDP_LOCAL_FILE");
+
+  if (text != NULL && text[0] != '\0')
+    {
+      g_print ("PROBE: set local text clipboard (len=%zu)\n", strlen (text));
+      rc_rdp_engine_set_local_clipboard (probe->engine, text, NULL);
+    }
+  if (file != NULL && file[0] != '\0')
+    {
+      gchar *files[] = { (gchar *) file, NULL };
+
+      g_print ("PROBE: set local file clipboard (%s)\n", file);
+      rc_rdp_engine_set_local_clipboard (probe->engine, NULL, files);
+    }
+
+  return G_SOURCE_REMOVE;
+}
+
+static void
+probe_on_remote_text (RcRdpEngine *engine,
+                      const gchar *text,
+                      gpointer     user_data)
+{
+  (void) engine;
+  (void) user_data;
+  g_print ("PROBE: REMOTE_TEXT len=%zu\n", text != NULL ? strlen (text) : 0);
+}
+
+static void
+probe_on_remote_files (RcRdpEngine *engine,
+                       gchar      **paths,
+                       gpointer     user_data)
+{
+  (void) engine;
+  (void) user_data;
+  g_print ("PROBE: REMOTE_FILES count=%u\n", paths != NULL ? g_strv_length (paths) : 0);
+}
+
 static guint
 env_uint (const char *name,
           guint       fallback)
@@ -148,6 +191,7 @@ probe_on_state (RcRdpEngine *engine,
   if (state == RC_RDP_ENGINE_STATE_CONNECTED && !probe->connected)
     {
       probe->connected = TRUE;
+      g_timeout_add (800, probe_clipboard_stage, probe);
       g_timeout_add_seconds (env_uint ("RC_RDP_SECONDS", 8), probe_finish_timeout, probe);
       if (probe->resize_test)
         {
@@ -240,9 +284,10 @@ main (int   argc,
   options.width = env_uint ("RC_RDP_WIDTH", 1280);
   options.height = env_uint ("RC_RDP_HEIGHT", 720);
   options.scale_percent = 100;
-  options.redirect_clipboard = FALSE;
+  options.redirect_clipboard = TRUE;
   options.audio_output = FALSE;
   options.audio_input = FALSE;
+  options.drive_path = g_strdup (g_getenv ("RC_RDP_DRIVE"));
 
   probe.loop = g_main_loop_new (NULL, FALSE);
   probe.resize_test = g_getenv ("RC_RDP_RESIZE_TEST") != NULL;
@@ -263,6 +308,10 @@ main (int   argc,
                     G_CALLBACK (probe_on_size), &probe);
   g_signal_connect (engine, "disconnected",
                     G_CALLBACK (probe_on_disconnected), &probe);
+  g_signal_connect (engine, "remote-text",
+                    G_CALLBACK (probe_on_remote_text), &probe);
+  g_signal_connect (engine, "remote-files",
+                    G_CALLBACK (probe_on_remote_files), &probe);
 
   rc_rdp_engine_start (engine);
   g_timeout_add_seconds (env_uint ("RC_RDP_SECONDS", 8) + 20,

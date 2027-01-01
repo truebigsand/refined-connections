@@ -254,3 +254,7 @@ msgid ""
 "<b>%s</b> will be removed from the list and its saved password will be "
 "deleted."
 msgstr "将从列表中移除 <b>%s</b>，其已保存的密码也会被删除。"
+
+#: data/ui/rc-connect-dialog.ui
+msgid "Mapped Folder (optional)"
+msgstr "映射目录（可选）"

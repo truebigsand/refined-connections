@@ -24,6 +24,7 @@ guint16      rc_connect_dialog_get_port (RcConnectDialog *self);
 const gchar *rc_connect_dialog_get_username (RcConnectDialog *self);
 const gchar *rc_connect_dialog_get_password (RcConnectDialog *self);
 const gchar *rc_connect_dialog_get_domain (RcConnectDialog *self);
+const gchar *rc_connect_dialog_get_drive_path (RcConnectDialog *self);
 gboolean     rc_connect_dialog_get_remember_password (RcConnectDialog *self);
 gboolean     rc_connect_dialog_get_audio_output (RcConnectDialog *self);
 gboolean     rc_connect_dialog_get_audio_input (RcConnectDialog *self);

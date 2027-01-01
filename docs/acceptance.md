@@ -32,3 +32,15 @@
 | 对话框/主窗口模板 | `tests/test-ui` | 通过 |
 
 待人工验收：新建/编辑/删除连接、记住密码写入 keyring、重启后列表恢复与一键连接。
+
+## 2027-01-02 · 里程碑 4：剪贴板与映射盘
+
+| 验收项 | 方法 | 结果 |
+|---|---|---|
+| CLIPRDR 握手 | 真机探针 `RC_RDP_LOCAL_TEXT=…` | 通过：ServerCapabilities（file_clip=yes）→ MonitorReady → 发送 ClientFormatList(text=yes) |
+| 本地文件广告 | `RC_RDP_LOCAL_FILE=…`（仅文件） | 通过：握手后 ClientFormatList(files=yes) |
+| 剪贴板通道日志 | 通道连接/断开 | 通过：连上即连接、断开即复位 |
+| 映射盘注册 | `RC_RDP_DRIVE=<目录>` | 通过：rdpdr 加载 drive 服务并注册设备 `share`（`\\tsclient\share`） |
+| 单元测试 | `meson test -C build` | 4/4 通过；启动冒烟无告警 |
+
+待人工验收：双向文本复制粘贴、双向文件复制粘贴（含中文文件名/大文件）、远程资源管理器访问 `\\tsclient\share`。
