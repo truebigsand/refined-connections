@@ -184,3 +184,12 @@ X11 后端减 8，Wayland 下把 evdev+8 直接查扫描码表，导致所有键
   时回到空状态页），不再停留在全屏会话界面。
 - 验证：200% 显示器 + 1200×764 窗口选 200% → 远端 1200×764@100%（自动模式为
   2400×1528@200%，像素量 1/4）；连接存储单测含 scale-percent 往返；meson test 4/4。
+
+## 2027-01-02 · 修复：关闭会话直接退出（不回首页）
+
+根因：`AdwTabView::page-detached` 信号签名为 `(tab_view, page, position: gint)`，
+此前回调少写了一个 `position` 参数，把 `position`（单标签时为 0）当成 `user_data`，
+导致拿到 NULL、访问崩溃退出。修正回调签名后：关闭最后一个会话标签（包括全屏状态下）
+会退出全屏并回到连接列表首页；标题栏菜单在会话中为“连接设置”、回到首页恢复为
+“从 gnome-connections 导入”。自动验证通过：window_visible=1、session_view=no、
+visible_stack_page=list、fullscreen=0；菜单文案随状态切换；meson test 4/4。

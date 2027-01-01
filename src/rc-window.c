@@ -614,11 +614,13 @@ rc_window_close_page (AdwTabView *tab_view,
 static void
 rc_window_page_detached (AdwTabView *tab_view,
                          AdwTabPage *page,
+                         gint        position,
                          gpointer    user_data)
 {
   RcWindow *self = RC_WINDOW (user_data);
 
   (void) page;
+  (void) position;
 
   if (adw_tab_view_get_n_pages (tab_view) == 0 &&
       gtk_window_is_fullscreen (GTK_WINDOW (self)))
