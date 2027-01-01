@@ -4,8 +4,8 @@
   <requires lib="Adw" version="1.6"/>
   <template class="RcConnectDialog" parent="AdwDialog">
     <property name="title" translatable="yes">New Connection</property>
-    <property name="content-width">420</property>
-    <property name="content-height">600</property>
+    <property name="content-width">480</property>
+    <property name="content-height">620</property>
     <child>
       <object class="AdwToolbarView">
         <child type="top">
