@@ -9,5 +9,9 @@
       <default>700</default>
       <summary>Main window height</summary>
     </key>
+    <key name="imported-from-gnome-connections" type="b">
+      <default>false</default>
+      <summary>Whether the one-time import from gnome-connections has run</summary>
+    </key>
   </schema>
 </schemalist>

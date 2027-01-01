@@ -270,3 +270,40 @@ msgstr "使用本机输入法（注入文本）"
 #: src/rc-session-page.c
 msgid "Inject text from the local input method"
 msgstr "使用本机输入法向远程注入文本"
+
+#: data/ui/rc-window.ui
+msgid "Main Menu"
+msgstr "主菜单"
+
+#: src/rc-window.c
+msgid "Import from gnome-connections"
+msgstr "从 gnome-connections 导入"
+
+#: src/rc-window.c
+msgid "Import Complete"
+msgstr "导入完成"
+
+#: src/rc-window.c
+#, c-format
+msgid "Imported %u connection(s); migrated %u saved password(s)."
+msgstr "已导入 %u 个连接，并迁移 %u 个已保存的密码。"
+
+#: src/rc-window.c
+msgid "Import Failed"
+msgstr "导入失败"
+
+#: src/rc-window.c
+msgid "Unknown error"
+msgstr "未知错误"
+
+#: src/rc-window.c
+msgid "Nothing to Import"
+msgstr "没有可导入的连接"
+
+#: src/rc-window.c
+msgid "No new RDP connections were found in gnome-connections."
+msgstr "在 gnome-connections 中没有找到新的 RDP 连接。"
+
+#: src/rc-window.c
+msgid "OK"
+msgstr "确定"

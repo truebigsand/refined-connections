@@ -7,6 +7,7 @@
 #include "rc-connect-dialog.h"
 #include "rc-connection-store.h"
 #include "rc-credential-store.h"
+#include "rc-gnome-import.h"
 #include "rc-session-page.h"
 #include "rc-window.h"
 
@@ -19,6 +20,7 @@ struct _RcWindow
   AdwTabBar *tab_bar;
   AdwTabView *tab_view;
   GtkListBox *connection_list;
+  GtkMenuButton *menu_button;
 
   RcConnectionStore *store;
 };
@@ -417,6 +419,79 @@ rc_window_new_connection_action (GtkWidget  *widget,
   rc_window_show_connect_dialog (RC_WINDOW (widget));
 }
 
+static void
+rc_window_run_import (RcWindow *self,
+                      gboolean  interactive)
+{
+  RcImportResult result = { 0, 0 };
+  g_autoptr (GError) error = NULL;
+  gboolean ok;
+
+  ok = rc_import_from_gnome_connections (self->store, &result, &error);
+  g_debug ("gnome-connections import: ok=%d imported=%u credentials=%u",
+           ok, result.imported, result.credentials);
+  rc_window_rebuild_connection_list (self);
+
+  if (!interactive)
+    return;
+
+  if (!ok)
+    {
+      AdwDialog *dialog = adw_alert_dialog_new (_("Import Failed"),
+                                                error != NULL ? error->message : _("Unknown error"));
+
+      adw_alert_dialog_add_responses (ADW_ALERT_DIALOG (dialog), "ok", _("OK"), NULL);
+      adw_alert_dialog_set_default_response (ADW_ALERT_DIALOG (dialog), "ok");
+      adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "ok");
+      adw_dialog_present (dialog, GTK_WIDGET (self));
+    }
+  else if (result.imported == 0)
+    {
+      AdwDialog *dialog = adw_alert_dialog_new (_("Nothing to Import"),
+                                                _("No new RDP connections were found in gnome-connections."));
+
+      adw_alert_dialog_add_responses (ADW_ALERT_DIALOG (dialog), "ok", _("OK"), NULL);
+      adw_alert_dialog_set_default_response (ADW_ALERT_DIALOG (dialog), "ok");
+      adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "ok");
+      adw_dialog_present (dialog, GTK_WIDGET (self));
+    }
+  else
+    {
+      g_autofree gchar *body = g_strdup_printf (
+        _("Imported %u connection(s); migrated %u saved password(s)."),
+        result.imported, result.credentials);
+      AdwDialog *dialog = adw_alert_dialog_new (_("Import Complete"), body);
+
+      adw_alert_dialog_add_responses (ADW_ALERT_DIALOG (dialog), "ok", _("OK"), NULL);
+      adw_alert_dialog_set_default_response (ADW_ALERT_DIALOG (dialog), "ok");
+      adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "ok");
+      adw_dialog_present (dialog, GTK_WIDGET (self));
+    }
+}
+
+static void
+rc_window_import_connections_action (GtkWidget  *widget,
+                                     const char *action_name,
+                                     GVariant   *parameter)
+{
+  (void) action_name;
+  (void) parameter;
+
+  rc_window_run_import (RC_WINDOW (widget), TRUE);
+}
+
+static void
+rc_window_import_button_clicked (GtkButton *button,
+                                 gpointer   user_data)
+{
+  GtkWidget *popover = gtk_widget_get_ancestor (GTK_WIDGET (button), GTK_TYPE_POPOVER);
+
+  (void) user_data;
+
+  if (popover != NULL)
+    gtk_popover_popdown (GTK_POPOVER (popover));
+}
+
 /* ------------------------------------------------------------------------- */
 /* Window callbacks                                                          */
 /* ------------------------------------------------------------------------- */
@@ -515,9 +590,12 @@ rc_window_class_init (RcWindowClass *klass)
   gtk_widget_class_bind_template_child (widget_class, RcWindow, tab_bar);
   gtk_widget_class_bind_template_child (widget_class, RcWindow, tab_view);
   gtk_widget_class_bind_template_child (widget_class, RcWindow, connection_list);
+  gtk_widget_class_bind_template_child (widget_class, RcWindow, menu_button);
 
   gtk_widget_class_install_action (widget_class, "new-connection", NULL,
                                    rc_window_new_connection_action);
+  gtk_widget_class_install_action (widget_class, "import-connections", NULL,
+                                   rc_window_import_connections_action);
 }
 
 static void
@@ -544,7 +622,26 @@ rc_window_init (RcWindow *self)
   g_signal_connect_object (self, "close-request",
                            G_CALLBACK (rc_window_close_request), settings, 0);
 
+  {
+    GtkWidget *popover = gtk_popover_new ();
+    GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget *import_button = gtk_button_new_with_label (_("Import from gnome-connections"));
+
+    gtk_widget_add_css_class (import_button, "flat");
+    gtk_actionable_set_action_name (GTK_ACTIONABLE (import_button), "import-connections");
+    g_signal_connect (import_button, "clicked",
+                      G_CALLBACK (rc_window_import_button_clicked), NULL);
+    gtk_box_append (GTK_BOX (box), import_button);
+    gtk_popover_set_child (GTK_POPOVER (popover), box);
+    gtk_menu_button_set_popover (self->menu_button, popover);
+  }
+
   self->store = rc_connection_store_new ();
+  if (!g_settings_get_boolean (settings, "imported-from-gnome-connections"))
+    {
+      rc_window_run_import (self, FALSE);
+      g_settings_set_boolean (settings, "imported-from-gnome-connections", TRUE);
+    }
   rc_window_rebuild_connection_list (self);
 }
 

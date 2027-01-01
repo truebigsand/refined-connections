@@ -106,3 +106,15 @@
 修复：`data/ui/rc-window.ui` 两处按钮改为 `action-name="new-connection"`；`tests/test-ui`
 新增回归断言（激活 `new-connection` 必须返回 TRUE）。验证：模板测试 4/4 通过；
 测试程序点击按钮后窗口树中出现 `RcConnectDialog`。
+
+## 2027-01-02 · 功能：从 gnome-connections 导入连接
+
+- 首次启动（本应用连接列表为空且未导入过）自动读取 `~/.config/connections.db` 中的
+  RDP 条目：解析 `uri`/`host` 的用户名、主机、端口与 `display-name`，写入本应用
+  `connections.ini`（沿用原 UUID 作为连接 id）。
+- 已保存的密码按相同 UUID 从 `org.gnome.Connections` keyring 条目迁移到本应用
+  `io.github.truebigsand.RefinedConnections.Password` schema（原条目保留）；
+  用户名/域缺失时一并补齐。
+- 主菜单新增“从 gnome-connections 导入”，可随时手动再导入（按 id/主机+端口去重）。
+- 验证（临时 XDG_CONFIG_HOME + 内存 GSettings，不改动真实用户数据）：首次运行
+  `imported=2 credentials=2`；再次运行 `imported=0`；生成的 connections.ini 字段正确。

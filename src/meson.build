@@ -37,6 +37,7 @@ rc_app_sources = files(
   'rc-connection.c',
   'rc-connection-store.c',
   'rc-credential-store.c',
+  'rc-gnome-import.c',
   'rdp/rdp-engine.c',
   'rdp/rdp-clipboard.c',
 )

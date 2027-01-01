@@ -10,12 +10,12 @@ static const SecretSchema *
 rc_credential_schema (void)
 {
   static const SecretSchema schema = {
-    "io.github.truebigsand.RefinedConnections.Password",
-    SECRET_SCHEMA_NONE,
-    {
+    .name = "io.github.truebigsand.RefinedConnections.Password",
+    .flags = SECRET_SCHEMA_NONE,
+    .attributes = {
       { "connection-id", SECRET_SCHEMA_ATTRIBUTE_STRING },
       { NULL, 0 },
-    }
+    },
   };
 
   return &schema;
