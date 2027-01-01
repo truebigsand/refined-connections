@@ -15,6 +15,7 @@ rc_rdp_options_init (RcRdpOptions *options)
   options->redirect_clipboard = TRUE;
   options->audio_output = TRUE;
   options->audio_input = FALSE;
+  options->use_all_monitors = FALSE;
 }
 
 void

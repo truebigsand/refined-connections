@@ -9,7 +9,7 @@
     <child>
       <object class="AdwToolbarView">
         <child type="top">
-          <object class="AdwHeaderBar">
+          <object class="AdwHeaderBar" id="header_bar">
             <child type="end">
               <object class="GtkButton" id="new_connection_button">
                 <property name="icon-name">list-add-symbolic</property>

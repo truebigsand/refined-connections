@@ -19,6 +19,7 @@ struct _RcConnectDialog
   AdwSwitchRow *remember_switch;
   AdwSwitchRow *audio_output_switch;
   AdwSwitchRow *audio_input_switch;
+  AdwSwitchRow *all_monitors_switch;
   AdwEntryRow *drive_row;
   GtkButton *connect_button;
   GtkButton *cancel_button;
@@ -124,6 +125,7 @@ rc_connect_dialog_class_init (RcConnectDialogClass *klass)
   gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, remember_switch);
   gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, audio_output_switch);
   gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, audio_input_switch);
+  gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, all_monitors_switch);
   gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, drive_row);
   gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, connect_button);
   gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, cancel_button);
@@ -196,6 +198,7 @@ rc_connect_dialog_new_for_edit (const RcConnection *connection)
   adw_switch_row_set_active (self->remember_switch, connection->remember_password);
   adw_switch_row_set_active (self->audio_output_switch, connection->audio_output);
   adw_switch_row_set_active (self->audio_input_switch, connection->audio_input);
+  adw_switch_row_set_active (self->all_monitors_switch, connection->use_all_monitors);
   gtk_editable_set_text (GTK_EDITABLE (self->drive_row),
                          connection->drive_path != NULL ? connection->drive_path : "");
 
@@ -301,6 +304,14 @@ rc_connect_dialog_get_audio_input (RcConnectDialog *self)
   return adw_switch_row_get_active (self->audio_input_switch);
 }
 
+gboolean
+rc_connect_dialog_get_use_all_monitors (RcConnectDialog *self)
+{
+  g_return_val_if_fail (RC_IS_CONNECT_DIALOG (self), FALSE);
+
+  return adw_switch_row_get_active (self->all_monitors_switch);
+}
+
 void
 rc_connect_dialog_fill_connection (RcConnectDialog *self,
                                    RcConnection    *conn)
@@ -334,4 +345,5 @@ rc_connect_dialog_fill_connection (RcConnectDialog *self,
   conn->remember_password = rc_connect_dialog_get_remember_password (self);
   conn->audio_output = rc_connect_dialog_get_audio_output (self);
   conn->audio_input = rc_connect_dialog_get_audio_input (self);
+  conn->use_all_monitors = rc_connect_dialog_get_use_all_monitors (self);
 }

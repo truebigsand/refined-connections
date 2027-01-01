@@ -4,6 +4,7 @@
 
 #include <glib/gi18n.h>
 
+#include "rc-monitor-layout.h"
 #include "rc-session-page.h"
 #include "rc-session-view.h"
 
@@ -18,20 +19,214 @@ typedef struct
   GtkWidget *toolbar;
   gchar *title;
 
+  gboolean use_all_monitors;
+  gboolean multi_active;
+  gboolean root_connected;
+  GPtrArray *monitor_entries; /* RcMonitorEntry* */
+  GPtrArray *extra_windows;   /* GtkWindow* */
+
   RcSessionPageCloseFunc close_func;
   gpointer close_data;
   GDestroyNotify close_destroy;
 } RcSessionPage;
+
+static void rc_session_page_teardown_multi (RcSessionPage *page);
 
 static void
 rc_session_page_free (gpointer data)
 {
   RcSessionPage *page = data;
 
+  rc_session_page_teardown_multi (page);
   if (page->close_destroy != NULL)
     page->close_destroy (page->close_data);
   g_free (page->title);
   g_free (page);
+}
+
+static RcSessionPage *
+rc_session_page_from_widget (gpointer widget)
+{
+  return g_object_get_data (G_OBJECT (widget), "rc-session-page");
+}
+
+static void
+rc_session_page_teardown_multi (RcSessionPage *page)
+{
+  if (page->extra_windows != NULL)
+    {
+      for (guint i = 0; i < page->extra_windows->len; i++)
+        gtk_window_destroy (GTK_WINDOW (g_ptr_array_index (page->extra_windows, i)));
+      g_clear_pointer (&page->extra_windows, g_ptr_array_unref);
+    }
+  g_clear_pointer (&page->monitor_entries, g_ptr_array_unref);
+
+  if (page->multi_active)
+    {
+      page->multi_active = FALSE;
+      rc_session_view_set_multi_mode (page->view, FALSE);
+      rc_session_view_set_region (page->view, 0, 0, 0, 0);
+      rc_session_view_request_single_layout (page->view);
+    }
+}
+
+static gboolean
+rc_session_page_secondary_close_request (GtkWindow *window,
+                                         gpointer   user_data)
+{
+  (void) window;
+  (void) user_data;
+
+  return TRUE;
+}
+
+static void
+rc_session_page_update_multi (RcSessionPage *page)
+{
+  GtkRoot *root;
+  GtkWindow *window;
+  GdkDisplay *display;
+  GdkSurface *surface = NULL;
+  GdkMonitor *primary_monitor = NULL;
+  RcRdpLayout layout;
+  GPtrArray *entries;
+  RcRdpEngine *engine;
+
+  if (!page->use_all_monitors)
+    {
+      rc_session_page_teardown_multi (page);
+      return;
+    }
+
+  root = gtk_widget_get_root (page->overlay);
+  if (root == NULL || !GTK_IS_WINDOW (root))
+    return;
+  window = GTK_WINDOW (root);
+  if (!gtk_window_is_fullscreen (window))
+    {
+      rc_session_page_teardown_multi (page);
+      return;
+    }
+
+  display = gtk_widget_get_display (page->overlay);
+  if (GTK_IS_NATIVE (root))
+    surface = gtk_native_get_surface (GTK_NATIVE (root));
+  if (surface != NULL)
+    primary_monitor = gdk_display_get_monitor_at_surface (display, surface);
+
+  entries = rc_monitor_layout_all (display, primary_monitor, &layout);
+  if (entries == NULL || entries->len <= 1)
+    {
+      g_clear_pointer (&entries, g_ptr_array_unref);
+      rc_session_page_teardown_multi (page);
+      return;
+    }
+
+  rc_session_page_teardown_multi (page);
+
+  engine = rc_session_view_get_engine (page->view);
+  if (engine == NULL)
+    {
+      g_ptr_array_unref (entries);
+      return;
+    }
+
+  page->monitor_entries = entries;
+  page->extra_windows = g_ptr_array_new_with_free_func (g_object_unref);
+  page->multi_active = TRUE;
+  rc_session_view_set_multi_mode (page->view, TRUE);
+
+  for (guint i = 0; i < entries->len; i++)
+    {
+      RcMonitorEntry *entry = g_ptr_array_index (entries, i);
+
+      if (entry->primary)
+        {
+          rc_session_view_set_region (page->view, entry->x, entry->y,
+                                      entry->width, entry->height);
+        }
+      else
+        {
+          RcSessionView *secondary = rc_session_view_new_secondary (engine,
+                                                                    entry->x, entry->y,
+                                                                    entry->width, entry->height);
+          GtkWindow *extra = GTK_WINDOW (gtk_window_new ());
+
+          gtk_window_set_application (extra, gtk_window_get_application (window));
+          gtk_window_set_title (extra, page->title);
+          gtk_window_set_resizable (extra, FALSE);
+          gtk_window_set_child (extra, GTK_WIDGET (secondary));
+          g_signal_connect (extra, "close-request",
+                            G_CALLBACK (rc_session_page_secondary_close_request), page);
+          gtk_window_fullscreen_on_monitor (extra, entry->monitor);
+          gtk_window_present (extra);
+          g_ptr_array_add (page->extra_windows, extra);
+        }
+    }
+
+  rc_rdp_engine_request_layout (engine, &layout);
+}
+
+static void
+rc_session_page_on_fullscreen_changed (GObject    *object,
+                                       GParamSpec *pspec,
+                                       gpointer    user_data)
+{
+  RcSessionPage *page = rc_session_page_from_widget (user_data);
+
+  (void) object;
+  (void) pspec;
+
+  if (page != NULL)
+    rc_session_page_update_multi (page);
+}
+
+static void
+rc_session_page_on_monitors_changed (GdkDisplay *display,
+                                     gpointer    user_data)
+{
+  RcSessionPage *page = rc_session_page_from_widget (user_data);
+
+  (void) display;
+
+  if (page != NULL)
+    rc_session_page_update_multi (page);
+}
+
+static void
+rc_session_page_on_map (GtkWidget *widget,
+                        gpointer   user_data)
+{
+  RcSessionPage *page = user_data;
+  GtkRoot *root;
+
+  (void) widget;
+
+  if (page->root_connected)
+    return;
+
+  root = gtk_widget_get_root (page->overlay);
+  if (root == NULL)
+    return;
+
+  page->root_connected = TRUE;
+  g_signal_connect_object (root, "notify::fullscreened",
+                           G_CALLBACK (rc_session_page_on_fullscreen_changed),
+                           page->overlay, 0);
+  g_signal_connect_object (gtk_widget_get_display (page->overlay), "monitors-changed",
+                           G_CALLBACK (rc_session_page_on_monitors_changed),
+                           page->overlay, 0);
+}
+
+static void
+rc_session_page_on_destroy (GtkWidget *widget,
+                            gpointer   user_data)
+{
+  RcSessionPage *page = user_data;
+
+  (void) widget;
+
+  rc_session_page_teardown_multi (page);
 }
 
 static void
@@ -133,6 +328,8 @@ rc_session_page_on_state_changed (RcSessionView *view,
     rc_session_page_set_connecting (page);
   else if (state == RC_RDP_ENGINE_STATE_CONNECTED)
     rc_session_page_set_connected (page);
+  else if (state == RC_RDP_ENGINE_STATE_DISCONNECTED)
+    rc_session_page_teardown_multi (page);
 }
 
 static void
@@ -231,6 +428,7 @@ rc_session_page_new (const RcRdpOptions *options,
 
   page = g_new0 (RcSessionPage, 1);
   page->title = g_strdup (title != NULL && title[0] != '\0' ? title : options->host);
+  page->use_all_monitors = options->use_all_monitors;
 
   overlay = gtk_overlay_new ();
   gtk_widget_set_hexpand (overlay, TRUE);
@@ -238,6 +436,8 @@ rc_session_page_new (const RcRdpOptions *options,
   page->overlay = overlay;
   g_object_set_data_full (G_OBJECT (overlay), "rc-session-page", page,
                           rc_session_page_free);
+  g_signal_connect (overlay, "map", G_CALLBACK (rc_session_page_on_map), page);
+  g_signal_connect (overlay, "destroy", G_CALLBACK (rc_session_page_on_destroy), page);
 
   page->view = RC_SESSION_VIEW (rc_session_view_new (options));
   gtk_overlay_set_child (GTK_OVERLAY (overlay), GTK_WIDGET (page->view));
@@ -367,5 +567,6 @@ rc_session_page_close (GtkWidget *page_widget)
   if (page == NULL)
     return;
 
+  rc_session_page_teardown_multi (page);
   rc_session_view_disconnect (page->view);
 }

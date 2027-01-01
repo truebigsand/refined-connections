@@ -19,6 +19,7 @@ typedef struct
   guint32 width;
   guint32 height;
   guint32 scale_percent;
+  gboolean use_all_monitors;
 
   /* Channel options (used from milestone 4 on) */
   gboolean redirect_clipboard;

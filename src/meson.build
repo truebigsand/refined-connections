@@ -12,6 +12,9 @@ rc_pure_lib = static_library('rc-pure',
   dependencies: dependency('glib-2.0'),
 )
 
+cc = meson.get_compiler('c')
+math_dep = cc.find_library('m', required: false)
+
 rc_deps = [
   dependency('gio-2.0'),
   dependency('gtk4', version: '>= 4.12'),
@@ -20,12 +23,14 @@ rc_deps = [
   dependency('freerdp3', version: '>= 3.0'),
   dependency('winpr3', version: '>= 3.0'),
   dependency('libsecret-1', version: '>= 0.20'),
+  math_dep,
 ]
 
 rc_app_sources = files(
   'rc-application.c',
   'rc-window.c',
   'rc-connect-dialog.c',
+  'rc-monitor-layout.c',
   'rc-session-page.c',
   'rc-session-view.c',
   'rc-cert-store.c',

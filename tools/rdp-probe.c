@@ -114,8 +114,30 @@ probe_resize_stage1 (gpointer data)
   Probe *probe = data;
 
   probe->resize_stage1_sent = TRUE;
-  g_print ("PROBE: request 1600x900@100\n");
-  probe_request (probe, 1600, 900, 100);
+  if (g_getenv ("RC_RDP_MULTI_TEST") != NULL)
+    {
+      RcRdpLayout multi = { 0 };
+
+      multi.n_monitors = 2;
+      multi.monitors[0].x = 0;
+      multi.monitors[0].y = 0;
+      multi.monitors[0].width = 1280;
+      multi.monitors[0].height = 720;
+      multi.monitors[0].scale_percent = 100;
+      multi.monitors[0].primary = TRUE;
+      multi.monitors[1].x = 1280;
+      multi.monitors[1].y = 0;
+      multi.monitors[1].width = 1024;
+      multi.monitors[1].height = 768;
+      multi.monitors[1].scale_percent = 100;
+      g_print ("PROBE: request multi layout 1280x720@0,0 + 1024x768@1280,0\n");
+      rc_rdp_engine_request_layout (probe->engine, &multi);
+    }
+  else
+    {
+      g_print ("PROBE: request 1600x900@100\n");
+      probe_request (probe, 1600, 900, 100);
+    }
   return G_SOURCE_REMOVE;
 }
 
@@ -285,8 +307,8 @@ main (int   argc,
   options.height = env_uint ("RC_RDP_HEIGHT", 720);
   options.scale_percent = 100;
   options.redirect_clipboard = TRUE;
-  options.audio_output = FALSE;
-  options.audio_input = FALSE;
+  options.audio_output = g_getenv ("RC_RDP_AUDIO") != NULL;
+  options.audio_input = g_getenv ("RC_RDP_MIC") != NULL;
   options.drive_path = g_strdup (g_getenv ("RC_RDP_DRIVE"));
 
   probe.loop = g_main_loop_new (NULL, FALSE);

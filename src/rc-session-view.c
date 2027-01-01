@@ -3,6 +3,7 @@
 #include "config.h"
 
 #include <glib/gi18n.h>
+#include <math.h>
 
 #include "rc-session-view.h"
 #include "rdp/rdp-input.h"
@@ -17,6 +18,19 @@ struct _RcSessionView
 
   RcRdpOptions options;
   RcRdpEngine *engine;
+  gboolean owns_engine;
+  gboolean secondary;
+  gboolean use_all_monitors;
+  gboolean multi_mode;
+  gint32 region_x;
+  gint32 region_y;
+  guint32 region_w;
+  guint32 region_h;
+
+  gboolean shortcuts_inhibited;
+  gboolean ctrl_l, ctrl_r, alt_l, alt_r;
+  gboolean chord_active;
+  gboolean chord_other;
 
   GdkTexture *texture;
   guint remote_width;
@@ -64,6 +78,7 @@ rc_session_view_copy_options (RcSessionView      *self,
   self->options.redirect_clipboard = src->redirect_clipboard;
   self->options.audio_output = src->audio_output;
   self->options.audio_input = src->audio_input;
+  self->options.use_all_monitors = src->use_all_monitors;
 
   self->options.host = g_strdup (src->host);
   self->options.username = g_strdup (src->username);
@@ -380,7 +395,7 @@ static void
 rc_session_view_clipboard_changed (GdkClipboard  *clipboard,
                                    RcSessionView *self)
 {
-  if (self->engine == NULL)
+  if (self->engine == NULL || self->secondary)
     return;
 
   gdk_clipboard_read_value_async (clipboard, GDK_TYPE_FILE_LIST, G_PRIORITY_DEFAULT,
@@ -398,7 +413,8 @@ rc_session_view_stop_engine (RcSessionView *self)
 
   self->engine = NULL;
   g_signal_handlers_disconnect_by_data (engine, self);
-  rc_rdp_engine_stop (engine);
+  if (self->owns_engine)
+    rc_rdp_engine_stop (engine);
   g_object_unref (engine);
 }
 
@@ -411,6 +427,7 @@ rc_session_view_start_engine (RcSessionView *self)
   if (engine == NULL)
     return;
 
+  self->owns_engine = TRUE;
   self->engine = engine;
   g_signal_connect (engine, "frame-ready",
                     G_CALLBACK (rc_session_view_on_frame), self);
@@ -434,15 +451,16 @@ rc_session_view_start_engine (RcSessionView *self)
 /* Layout requests                                                           */
 /* ------------------------------------------------------------------------- */
 
-static gint
+static gdouble
 rc_session_view_monitor_scale (RcSessionView *self)
 {
   GtkRoot *root = gtk_widget_get_root (GTK_WIDGET (self));
   GdkDisplay *display = gtk_widget_get_display (GTK_WIDGET (self));
   GdkMonitor *monitor = NULL;
+  gdouble result = 1.0;
 
   if (display == NULL)
-    return 1;
+    return 1.0;
 
   if (root != NULL && GTK_IS_NATIVE (root))
     {
@@ -459,15 +477,18 @@ rc_session_view_monitor_scale (RcSessionView *self)
         monitor = g_list_model_get_item (monitors, 0);
       if (monitor != NULL)
         {
-          gint scale = MAX (1, gdk_monitor_get_scale (monitor));
-
+          result = gdk_monitor_get_scale (monitor);
           g_object_unref (monitor);
-          return scale;
+          return MAX (1.0, result);
         }
-      return 1;
+      return 1.0;
     }
 
-  return MAX (1, gdk_monitor_get_scale (monitor));
+  if (!gdk_monitor_is_valid (monitor))
+    return 1.0;
+
+  result = gdk_monitor_get_scale (monitor);
+  return MAX (1.0, result);
 }
 
 static gboolean
@@ -476,15 +497,20 @@ rc_session_view_layout_timeout (gpointer user_data)
   RcSessionView *self = RC_SESSION_VIEW (user_data);
   int width = gtk_widget_get_width (GTK_WIDGET (self));
   int height = gtk_widget_get_height (GTK_WIDGET (self));
-  int scale = rc_session_view_monitor_scale (self);
+  gdouble scale;
   RcRdpLayout layout;
 
   self->layout_timeout_id = 0;
 
-  if (width <= 0 || height <= 0 || self->engine == NULL)
+  if (self->multi_mode || self->secondary || self->engine == NULL)
+    return G_SOURCE_REMOVE;
+  if (width <= 0 || height <= 0)
     return G_SOURCE_REMOVE;
 
-  rc_rdp_layout_single (&layout, width * scale, height * scale, scale * 100);
+  scale = rc_session_view_monitor_scale (self);
+  rc_rdp_layout_single (&layout, (gint) lround (width * scale),
+                        (gint) lround (height * scale),
+                        (gint) lround (scale * 100.0));
   rc_rdp_engine_request_layout (self->engine, &layout);
 
   return G_SOURCE_REMOVE;
@@ -493,6 +519,9 @@ rc_session_view_layout_timeout (gpointer user_data)
 static void
 rc_session_view_schedule_layout (RcSessionView *self)
 {
+  if (self->multi_mode || self->secondary)
+    return;
+
   g_clear_handle_id (&self->layout_timeout_id, g_source_remove);
   self->layout_timeout_id = g_timeout_add (150, rc_session_view_layout_timeout, self);
 }
@@ -532,8 +561,28 @@ rc_session_view_snapshot (GtkWidget   *widget,
   if (self->texture != NULL &&
       gdk_texture_get_width (self->texture) > 0 &&
       gdk_texture_get_height (self->texture) > 0)
-    gtk_snapshot_append_texture (snapshot, self->texture,
-                                 &GRAPHENE_RECT_INIT (0, 0, width, height));
+    {
+      if (self->region_w > 0 && self->region_h > 0)
+        {
+          gdouble sx = (gdouble) width / (gdouble) self->region_w;
+          gdouble sy = (gdouble) height / (gdouble) self->region_h;
+          gdouble tw = (gdouble) gdk_texture_get_width (self->texture);
+          gdouble th = (gdouble) gdk_texture_get_height (self->texture);
+
+          gtk_snapshot_push_clip (snapshot, &GRAPHENE_RECT_INIT (0, 0, width, height));
+          gtk_snapshot_translate (snapshot,
+                                  &GRAPHENE_POINT_INIT (-self->region_x * sx,
+                                                        -self->region_y * sy));
+          gtk_snapshot_append_texture (snapshot, self->texture,
+                                       &GRAPHENE_RECT_INIT (0, 0, tw * sx, th * sy));
+          gtk_snapshot_pop (snapshot);
+        }
+      else
+        {
+          gtk_snapshot_append_texture (snapshot, self->texture,
+                                       &GRAPHENE_RECT_INIT (0, 0, width, height));
+        }
+    }
 }
 
 /* ------------------------------------------------------------------------- */
@@ -553,6 +602,45 @@ rc_session_view_normalize_keycode (guint keycode)
   return keycode;
 }
 
+static void
+rc_session_view_inhibit_shortcuts (RcSessionView *self)
+{
+  GtkRoot *root;
+  GdkSurface *surface;
+
+  if (self->shortcuts_inhibited)
+    return;
+
+  root = gtk_widget_get_root (GTK_WIDGET (self));
+  if (root == NULL || !GTK_IS_NATIVE (root))
+    return;
+  surface = gtk_native_get_surface (GTK_NATIVE (root));
+  if (surface == NULL || !GDK_IS_TOPLEVEL (surface))
+    return;
+
+  gdk_toplevel_inhibit_system_shortcuts (GDK_TOPLEVEL (surface), NULL);
+  self->shortcuts_inhibited = TRUE;
+}
+
+static void
+rc_session_view_restore_shortcuts (RcSessionView *self)
+{
+  GtkRoot *root;
+  GdkSurface *surface;
+
+  if (!self->shortcuts_inhibited)
+    return;
+
+  root = gtk_widget_get_root (GTK_WIDGET (self));
+  if (root != NULL && GTK_IS_NATIVE (root))
+    {
+      surface = gtk_native_get_surface (GTK_NATIVE (root));
+      if (surface != NULL && GDK_IS_TOPLEVEL (surface))
+        gdk_toplevel_restore_system_shortcuts (GDK_TOPLEVEL (surface));
+    }
+  self->shortcuts_inhibited = FALSE;
+}
+
 static gboolean
 rc_session_view_key_pressed (GtkEventControllerKey *controller,
                              guint                  keyval,
@@ -563,15 +651,45 @@ rc_session_view_key_pressed (GtkEventControllerKey *controller,
   RcSessionView *self = RC_SESSION_VIEW (user_data);
   GdkEvent *event = gtk_event_controller_get_current_event (GTK_EVENT_CONTROLLER (controller));
   guint hardware = event != NULL ? gdk_key_event_get_keycode (event) : keycode;
+  guint evdev = rc_session_view_normalize_keycode (hardware);
   guint16 scancode;
   gboolean repeat;
+  gboolean is_ctrl, is_alt;
 
   (void) keyval;
   (void) state;
 
-  scancode = rc_rdp_scancode_from_evdev (rc_session_view_normalize_keycode (hardware));
+  scancode = rc_rdp_scancode_from_evdev (evdev);
   if (scancode == 0)
     return FALSE;
+
+  rc_session_view_inhibit_shortcuts (self);
+
+  /* Track a Ctrl+Alt tap so the user can hand keyboard shortcuts back to
+   * the local compositor without disconnecting. */
+  is_ctrl = evdev == 29 || evdev == 97;
+  is_alt = evdev == 56 || evdev == 100;
+  if (evdev == 29)
+    self->ctrl_l = TRUE;
+  else if (evdev == 97)
+    self->ctrl_r = TRUE;
+  else if (evdev == 56)
+    self->alt_l = TRUE;
+  else if (evdev == 100)
+    self->alt_r = TRUE;
+
+  if ((self->ctrl_l || self->ctrl_r) && (self->alt_l || self->alt_r))
+    {
+      if (!self->chord_active)
+        {
+          self->chord_active = TRUE;
+          self->chord_other = FALSE;
+        }
+    }
+  else if (self->chord_active && !is_ctrl && !is_alt)
+    {
+      self->chord_other = TRUE;
+    }
 
   repeat = g_hash_table_contains (self->pressed_keys, GUINT_TO_POINTER (scancode));
   if (!repeat)
@@ -593,14 +711,39 @@ rc_session_view_key_released (GtkEventControllerKey *controller,
   RcSessionView *self = RC_SESSION_VIEW (user_data);
   GdkEvent *event = gtk_event_controller_get_current_event (GTK_EVENT_CONTROLLER (controller));
   guint hardware = event != NULL ? gdk_key_event_get_keycode (event) : keycode;
+  guint evdev;
   guint16 scancode;
+  gboolean is_ctrl, is_alt;
 
   (void) keyval;
   (void) state;
 
-  scancode = rc_rdp_scancode_from_evdev (rc_session_view_normalize_keycode (hardware));
+  evdev = rc_session_view_normalize_keycode (hardware);
+  scancode = rc_rdp_scancode_from_evdev (evdev);
   if (scancode == 0)
     return FALSE;
+
+  if (evdev == 29)
+    self->ctrl_l = FALSE;
+  else if (evdev == 97)
+    self->ctrl_r = FALSE;
+  else if (evdev == 56)
+    self->alt_l = FALSE;
+  else if (evdev == 100)
+    self->alt_r = FALSE;
+
+  is_ctrl = evdev == 29 || evdev == 97;
+  is_alt = evdev == 56 || evdev == 100;
+  if (self->chord_active && !(self->ctrl_l || self->ctrl_r) &&
+      !(self->alt_l || self->alt_r))
+    {
+      if (!self->chord_other)
+        rc_session_view_restore_shortcuts (self);
+      self->chord_active = FALSE;
+      self->chord_other = FALSE;
+    }
+  (void) is_ctrl;
+  (void) is_alt;
 
   g_hash_table_remove (self->pressed_keys, GUINT_TO_POINTER (scancode));
 
@@ -627,6 +770,17 @@ rc_session_view_release_all_keys (RcSessionView *self)
 }
 
 static void
+rc_session_view_focus_enter (GtkEventControllerFocus *controller,
+                             gpointer                 user_data)
+{
+  RcSessionView *self = RC_SESSION_VIEW (user_data);
+
+  (void) controller;
+
+  rc_session_view_inhibit_shortcuts (self);
+}
+
+static void
 rc_session_view_focus_leave (GtkEventControllerFocus *controller,
                              gpointer                 user_data)
 {
@@ -635,6 +789,10 @@ rc_session_view_focus_leave (GtkEventControllerFocus *controller,
   (void) controller;
 
   rc_session_view_release_all_keys (self);
+  rc_session_view_restore_shortcuts (self);
+  self->ctrl_l = self->ctrl_r = self->alt_l = self->alt_r = FALSE;
+  self->chord_active = FALSE;
+  self->chord_other = FALSE;
 }
 
 static gboolean
@@ -648,11 +806,26 @@ rc_session_view_map_coords (RcSessionView *self,
   int ah = gtk_widget_get_height (GTK_WIDGET (self));
   gdouble px, py;
 
-  if (self->remote_width == 0 || self->remote_height == 0 || aw <= 0 || ah <= 0)
+  if (aw <= 0 || ah <= 0)
     return FALSE;
 
-  px = CLAMP (x * (gdouble) self->remote_width / aw, 0.0, (gdouble) self->remote_width - 1.0);
-  py = CLAMP (y * (gdouble) self->remote_height / ah, 0.0, (gdouble) self->remote_height - 1.0);
+  if (self->region_w > 0 && self->region_h > 0)
+    {
+      px = self->region_x + CLAMP (x * (gdouble) self->region_w / aw, 0.0,
+                                   (gdouble) self->region_w - 1.0);
+      py = self->region_y + CLAMP (y * (gdouble) self->region_h / ah, 0.0,
+                                   (gdouble) self->region_h - 1.0);
+    }
+  else
+    {
+      if (self->remote_width == 0 || self->remote_height == 0)
+        return FALSE;
+
+      px = CLAMP (x * (gdouble) self->remote_width / aw, 0.0,
+                  (gdouble) self->remote_width - 1.0);
+      py = CLAMP (y * (gdouble) self->remote_height / ah, 0.0,
+                  (gdouble) self->remote_height - 1.0);
+    }
 
   *rx = (guint16) (px + 0.5);
   *ry = (guint16) (py + 0.5);
@@ -798,6 +971,7 @@ rc_session_view_dispose (GObject *object)
   RcSessionView *self = RC_SESSION_VIEW (object);
 
   g_clear_handle_id (&self->layout_timeout_id, g_source_remove);
+  rc_session_view_restore_shortcuts (self);
   rc_session_view_stop_engine (self);
 
   G_OBJECT_CLASS (rc_session_view_parent_class)->dispose (object);
@@ -869,6 +1043,8 @@ rc_session_view_init (RcSessionView *self)
   gtk_widget_add_controller (GTK_WIDGET (self), key_controller);
 
   focus_controller = gtk_event_controller_focus_new ();
+  g_signal_connect (focus_controller, "enter",
+                    G_CALLBACK (rc_session_view_focus_enter), self);
   g_signal_connect (focus_controller, "leave",
                     G_CALLBACK (rc_session_view_focus_leave), self);
   gtk_widget_add_controller (GTK_WIDGET (self), focus_controller);
@@ -929,6 +1105,77 @@ rc_session_view_reconnect (RcSessionView *self)
   g_hash_table_remove_all (self->pressed_keys);
   gtk_widget_queue_draw (GTK_WIDGET (self));
   rc_session_view_start_engine (self);
+}
+
+void
+rc_session_view_set_multi_mode (RcSessionView *self,
+                                gboolean       multi)
+{
+  g_return_if_fail (RC_IS_SESSION_VIEW (self));
+
+  self->multi_mode = multi;
+  if (multi)
+    g_clear_handle_id (&self->layout_timeout_id, g_source_remove);
+}
+
+void
+rc_session_view_set_region (RcSessionView *self,
+                            gint32         x,
+                            gint32         y,
+                            guint32        width,
+                            guint32        height)
+{
+  g_return_if_fail (RC_IS_SESSION_VIEW (self));
+
+  self->region_x = width > 0 ? x : 0;
+  self->region_y = height > 0 ? y : 0;
+  self->region_w = width;
+  self->region_h = height;
+  gtk_widget_queue_draw (GTK_WIDGET (self));
+}
+
+void
+rc_session_view_request_single_layout (RcSessionView *self)
+{
+  g_return_if_fail (RC_IS_SESSION_VIEW (self));
+
+  rc_session_view_schedule_layout (self);
+}
+
+RcRdpEngine *
+rc_session_view_get_engine (RcSessionView *self)
+{
+  g_return_val_if_fail (RC_IS_SESSION_VIEW (self), NULL);
+
+  return self->engine;
+}
+
+RcSessionView *
+rc_session_view_new_secondary (RcRdpEngine *engine,
+                               gint32       x,
+                               gint32       y,
+                               guint32      width,
+                               guint32      height)
+{
+  RcSessionView *self;
+
+  g_return_val_if_fail (RC_IS_RDP_ENGINE (engine), NULL);
+
+  self = g_object_new (RC_TYPE_SESSION_VIEW, NULL);
+  self->secondary = TRUE;
+  self->owns_engine = FALSE;
+  self->region_x = x;
+  self->region_y = y;
+  self->region_w = width;
+  self->region_h = height;
+  self->engine = g_object_ref (engine);
+
+  g_signal_connect (engine, "frame-ready",
+                    G_CALLBACK (rc_session_view_on_frame), self);
+  g_signal_connect (engine, "desktop-size-changed",
+                    G_CALLBACK (rc_session_view_on_desktop_size), self);
+
+  return self;
 }
 
 void

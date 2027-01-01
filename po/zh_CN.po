@@ -258,3 +258,7 @@ msgstr "将从列表中移除 <b>%s</b>，其已保存的密码也会被删除�
 #: data/ui/rc-connect-dialog.ui
 msgid "Mapped Folder (optional)"
 msgstr "映射目录（可选）"
+
+#: data/ui/rc-connect-dialog.ui
+msgid "Use All Monitors"
+msgstr "使用所有显示器"

@@ -15,6 +15,7 @@ struct _RcWindow
   AdwApplicationWindow parent_instance;
 
   GtkStack *stack;
+  AdwHeaderBar *header_bar;
   AdwTabBar *tab_bar;
   AdwTabView *tab_view;
   GtkListBox *connection_list;
@@ -98,6 +99,7 @@ rc_window_connect_connection (RcWindow     *self,
   options.audio_output = conn->audio_output;
   options.audio_input = conn->audio_input;
   options.redirect_clipboard = TRUE;
+  options.use_all_monitors = conn->use_all_monitors;
   options.drive_path = g_strdup (conn->drive_path);
   options.scale_percent = 100;
   options.width = 1920;
@@ -448,6 +450,21 @@ rc_window_page_detached (AdwTabView *tab_view,
   rc_window_update_main_page (self);
 }
 
+static void
+rc_window_fullscreen_changed (GObject    *object,
+                              GParamSpec *pspec,
+                              gpointer    user_data)
+{
+  RcWindow *self = RC_WINDOW (object);
+  gboolean fullscreen = gtk_window_is_fullscreen (GTK_WINDOW (self));
+
+  (void) pspec;
+  (void) user_data;
+
+  gtk_widget_set_visible (GTK_WIDGET (self->header_bar), !fullscreen);
+  gtk_widget_set_visible (GTK_WIDGET (self->tab_bar), !fullscreen);
+}
+
 static gboolean
 rc_window_close_request (GtkWindow *window,
                          gpointer   user_data)
@@ -493,6 +510,7 @@ rc_window_class_init (RcWindowClass *klass)
     "/io/github/truebigsand/RefinedConnections/ui/rc-window.ui");
 
   gtk_widget_class_bind_template_child (widget_class, RcWindow, stack);
+  gtk_widget_class_bind_template_child (widget_class, RcWindow, header_bar);
   gtk_widget_class_bind_template_child (widget_class, RcWindow, tab_bar);
   gtk_widget_class_bind_template_child (widget_class, RcWindow, tab_view);
   gtk_widget_class_bind_template_child (widget_class, RcWindow, connection_list);
@@ -515,6 +533,8 @@ rc_window_init (RcWindow *self)
                     G_CALLBACK (rc_window_page_detached), self);
   g_signal_connect (self->connection_list, "row-activated",
                     G_CALLBACK (rc_window_row_activated), self);
+  g_signal_connect (self, "notify::fullscreened",
+                    G_CALLBACK (rc_window_fullscreen_changed), NULL);
 
   g_settings_bind (settings, "window-width", self, "default-width",
                    G_SETTINGS_BIND_DEFAULT);

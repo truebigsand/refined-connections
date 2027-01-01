@@ -94,6 +94,11 @@
                   </object>
                 </child>
                 <child>
+                  <object class="AdwSwitchRow" id="all_monitors_switch">
+                    <property name="title" translatable="yes">Use All Monitors</property>
+                  </object>
+                </child>
+                <child>
                   <object class="AdwEntryRow" id="drive_row">
                     <property name="title" translatable="yes">Mapped Folder (optional)</property>
                   </object>
