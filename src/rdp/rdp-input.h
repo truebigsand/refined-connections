@@ -15,5 +15,7 @@ G_BEGIN_DECLS
 #define RC_RDP_SCANCODE_DELETE (0x0053 | RC_RDP_SCANCODE_EXTENDED)
 
 guint16 rc_rdp_scancode_from_evdev (guint evdev_keycode);
+/* GDK reports X11-style keycodes (evdev + 8) on both Wayland and X11. */
+guint16 rc_rdp_scancode_from_gdk_keycode (guint gdk_keycode);
 
 G_END_DECLS

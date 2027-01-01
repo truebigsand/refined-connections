@@ -5,6 +5,19 @@
 #include "rdp/rdp-input.h"
 
 static void
+test_gdk_keycodes (void)
+{
+  /* GDK keycodes are evdev + 8 on both Wayland and X11. */
+  g_assert_cmpuint (rc_rdp_scancode_from_gdk_keycode (30 + 8), ==, 0x1e);  /* A */
+  g_assert_cmpuint (rc_rdp_scancode_from_gdk_keycode (16 + 8), ==, 0x10);  /* Q */
+  g_assert_cmpuint (rc_rdp_scancode_from_gdk_keycode (57 + 8), ==, 0x39);  /* Space */
+  g_assert_cmpuint (rc_rdp_scancode_from_gdk_keycode (97 + 8), ==, 0x1d | RC_RDP_SCANCODE_EXTENDED); /* RightCtrl */
+  g_assert_cmpuint (rc_rdp_scancode_from_gdk_keycode (111 + 8), ==, 0x53 | RC_RDP_SCANCODE_EXTENDED); /* Delete */
+  g_assert_cmpuint (rc_rdp_scancode_from_gdk_keycode (8), ==, 0);
+  g_assert_cmpuint (rc_rdp_scancode_from_gdk_keycode (0), ==, 0);
+}
+
+static void
 test_basic_keys (void)
 {
   g_assert_cmpuint (rc_rdp_scancode_from_evdev (1), ==, 0x01);   /* Esc */
@@ -64,6 +77,7 @@ main (int argc, char **argv)
 {
   g_test_init (&argc, &argv, NULL);
 
+  g_test_add_func ("/input/gdk-keycodes", test_gdk_keycodes);
   g_test_add_func ("/input/basic", test_basic_keys);
   g_test_add_func ("/input/extended", test_extended_keys);
   g_test_add_func ("/input/unmapped", test_unmapped_keys);

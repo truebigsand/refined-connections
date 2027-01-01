@@ -702,14 +702,8 @@ rc_session_view_snapshot (GtkWidget   *widget,
 static guint
 rc_session_view_normalize_keycode (guint keycode)
 {
-#ifdef GDK_WINDOWING_X11
-  GdkDisplay *display = gdk_display_get_default ();
-
-  if (display != NULL && GDK_IS_X11_DISPLAY (display))
-    return keycode >= 8 ? keycode - 8 : keycode;
-#endif
-
-  return keycode;
+  /* GDK uses X11-style keycodes (evdev + 8) on both Wayland and X11. */
+  return keycode >= 8 ? keycode - 8 : keycode;
 }
 
 static void

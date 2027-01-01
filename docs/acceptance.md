@@ -151,3 +151,12 @@ RC_RDP_GFX_PROGRESSIVE=0、RC_RDP_ENABLE_THREADS=1（诊断用）。
 - 内存泄漏：`gdk_memory_texture_new` 的 bytes 参数是 transfer-none，传入时多余的
   `g_bytes_ref` 导致每帧泄漏一整帧缓冲（2400×1528 ≈15MB/帧）。移除多余引用后，
   连续 40 帧压力测试 RSS 稳定在 ~506MB 不再增长（修复前 38 帧涨到 977MB）。
+
+## 2027-01-02 · 修复：键盘输入错位/无响应
+
+根因：GTK4 在 Wayland 下 `gdk_key_event_get_keycode()` 返回的同样是 X11 风格键码
+（evdev + 8，源码 gdkseat-wayland.c `deliver_key_event(..., key + 8, ...)`），此前只在
+X11 后端减 8，Wayland 下把 evdev+8 直接查扫描码表，导致所有键错位，部分键超出表项
+被忽略（表现为先错位后无响应），Ctrl/Alt 释放组合键检测也因此失效。
+修复：新增 `rc_rdp_scancode_from_gdk_keycode()` 统一减 8 后查表并接入视图；补充单测
+（A/Q/Space/RightCtrl/Delete 等）。meson test 4/4 通过。

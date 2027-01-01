@@ -126,3 +126,12 @@ rc_rdp_scancode_from_evdev (guint evdev_keycode)
 
   return evdev_to_scancode[evdev_keycode];
 }
+
+guint16
+rc_rdp_scancode_from_gdk_keycode (guint gdk_keycode)
+{
+  if (gdk_keycode <= 8)
+    return 0;
+
+  return rc_rdp_scancode_from_evdev (gdk_keycode - 8);
+}
