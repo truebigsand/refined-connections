@@ -98,3 +98,11 @@
 | 安装脚本 | `DESTDIR=/tmp/rc-stage meson install -C build` | 通过：可执行文件、.desktop、zh_CN.mo、gschema.xml、SVG 图标均正确落位；`desktop-file-validate` 通过；`gnome.post_install` 已配置（glib-compile-schemas/图标缓存/desktop 数据库，安装时将自动执行） |
 | 仓库卫生 | `git grep` 检查真实主机名/指纹/账号 | 无命中 |
 | 安装到 ~/.local | 等待人工验收通过后执行 `meson configure build --prefix "$HOME/.local" && meson install -C build` | 未执行（按约定 v1 人工验收后再装） |
+
+## 2027-01-02 · 修复：新建连接按钮无反应
+
+根因：GtkWidgetClass 动作以纯名 `new-connection` 注册（GTK4 不会自动加 `win.` 前缀），
+而界面按钮的 `action-name` 写成了 `win.new-connection`，动作查找失败导致点击静默无效。
+修复：`data/ui/rc-window.ui` 两处按钮改为 `action-name="new-connection"`；`tests/test-ui`
+新增回归断言（激活 `new-connection` 必须返回 TRUE）。验证：模板测试 4/4 通过；
+测试程序点击按钮后窗口树中出现 `RcConnectDialog`。

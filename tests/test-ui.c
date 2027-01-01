@@ -30,6 +30,10 @@ test_main_window_template (void)
   g_assert_true (RC_IS_WINDOW (window));
   g_assert_cmpstr (gtk_window_get_title (window), ==, "Refined Connections");
 
+  /* Regression: the window action must be reachable under the same name the
+   * .ui buttons use as action-name (plain widget-class action name). */
+  g_assert_true (gtk_widget_activate_action (GTK_WIDGET (window), "new-connection", NULL));
+
   gtk_window_destroy (window);
 }
 
