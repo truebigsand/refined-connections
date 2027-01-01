@@ -89,3 +89,12 @@
 6. 多显示器：勾选“使用所有显示器”后全屏，两台显示器各显示对应远程屏幕区域；键鼠在两个窗口均可用；Ctrl+Alt 点按可把 Alt+Tab 交还本机。
 7. 中文输入：默认远程输入法可打中文；切换本机注入后 ibus-rime 可打中文，记录不兼容程序。
 8. 编辑/删除连接、重启应用后列表与密码仍在；多标签同时连两台会话。
+
+## 2027-01-02 · 里程碑 8：收尾检查
+
+| 项 | 方法 | 结果 |
+|---|---|---|
+| ASan/UBSan 单元测试 | `meson setup build-asan -Db_sanitize=address,undefined` 后跑 `meson test` | 4/4 通过，日志无 AddressSanitizer/UBSan 报错 |
+| 安装脚本 | `DESTDIR=/tmp/rc-stage meson install -C build` | 通过：可执行文件、.desktop、zh_CN.mo、gschema.xml、SVG 图标均正确落位；`desktop-file-validate` 通过；`gnome.post_install` 已配置（glib-compile-schemas/图标缓存/desktop 数据库，安装时将自动执行） |
+| 仓库卫生 | `git grep` 检查真实主机名/指纹/账号 | 无命中 |
+| 安装到 ~/.local | 等待人工验收通过后执行 `meson configure build --prefix "$HOME/.local" && meson install -C build` | 未执行（按约定 v1 人工验收后再装） |
