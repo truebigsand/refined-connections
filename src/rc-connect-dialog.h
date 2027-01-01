@@ -30,8 +30,7 @@ gboolean     rc_connect_dialog_get_audio_output (RcConnectDialog *self);
 gboolean     rc_connect_dialog_get_audio_input (RcConnectDialog *self);
 gboolean     rc_connect_dialog_get_use_all_monitors (RcConnectDialog *self);
 gboolean     rc_connect_dialog_get_local_ime (RcConnectDialog *self);
-const gchar *rc_connect_dialog_get_scale_mode (RcConnectDialog *self);
-const gchar *rc_connect_dialog_get_fixed_resolution (RcConnectDialog *self);
+guint        rc_connect_dialog_get_scale_percent (RcConnectDialog *self);
 
 /* Copies the dialog's edited fields into conn (host, name, port, username,
  * domain, remember/audio flags). Password is handled by the caller. */

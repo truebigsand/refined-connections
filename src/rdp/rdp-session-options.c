@@ -17,9 +17,7 @@ rc_rdp_options_init (RcRdpOptions *options)
   options->audio_input = FALSE;
   options->use_all_monitors = FALSE;
   options->local_ime = FALSE;
-  options->resize_remote = TRUE;
-  options->fixed_width = 1920;
-  options->fixed_height = 1080;
+  options->display_scale_percent = 0;
 }
 
 void

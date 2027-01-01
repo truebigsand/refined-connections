@@ -13,8 +13,7 @@ rc_connection_new (void)
   conn->audio_output = TRUE;
   conn->audio_input = FALSE;
   conn->input_mode = g_strdup ("remote");
-  conn->scale_mode = g_strdup ("follow");
-  conn->fixed_resolution = g_strdup ("1920x1080");
+  conn->scale_percent = 0;
 
   return conn;
 }
@@ -35,8 +34,6 @@ rc_connection_copy (const RcConnection *src)
   g_free (conn->domain);
   g_free (conn->drive_path);
   g_free (conn->input_mode);
-  g_free (conn->scale_mode);
-  g_free (conn->fixed_resolution);
 
   conn->id = g_strdup (src->id);
   conn->name = g_strdup (src->name);
@@ -50,8 +47,7 @@ rc_connection_copy (const RcConnection *src)
   conn->audio_input = src->audio_input;
   conn->drive_path = g_strdup (src->drive_path);
   conn->input_mode = g_strdup (src->input_mode != NULL ? src->input_mode : "remote");
-  conn->scale_mode = g_strdup (src->scale_mode != NULL ? src->scale_mode : "follow");
-  conn->fixed_resolution = g_strdup (src->fixed_resolution != NULL ? src->fixed_resolution : "1920x1080");
+  conn->scale_percent = src->scale_percent;
 
   return conn;
 }
@@ -69,8 +65,6 @@ rc_connection_free (RcConnection *conn)
   g_free (conn->domain);
   g_free (conn->drive_path);
   g_free (conn->input_mode);
-  g_free (conn->scale_mode);
-  g_free (conn->fixed_resolution);
   g_free (conn);
 }
 

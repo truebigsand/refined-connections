@@ -23,5 +23,7 @@ void rc_session_page_set_close_handler (GtkWidget              *page,
 
 /* Stops the RDP session; called by the window before destroying the tab. */
 void rc_session_page_close (GtkWidget *page);
+void rc_session_page_set_connection_id (GtkWidget *page, const gchar *connection_id);
+const gchar *rc_session_page_get_connection_id (GtkWidget *page);
 
 G_END_DECLS

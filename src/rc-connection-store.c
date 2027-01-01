@@ -50,15 +50,10 @@ rc_connection_store_load (RcConnectionStore *store)
       if (conn->input_mode == NULL)
         conn->input_mode = g_strdup ("remote");
 
-      g_free (conn->scale_mode);
-      conn->scale_mode = g_key_file_get_string (key_file, group, "scale-mode", NULL);
-      if (conn->scale_mode == NULL)
-        conn->scale_mode = g_strdup ("follow");
-
-      g_free (conn->fixed_resolution);
-      conn->fixed_resolution = g_key_file_get_string (key_file, group, "fixed-resolution", NULL);
-      if (conn->fixed_resolution == NULL)
-        conn->fixed_resolution = g_strdup ("1920x1080");
+      conn->scale_percent = (guint) g_key_file_get_integer (key_file, group, "scale-percent", NULL);
+      if (conn->scale_percent != 0 &&
+          (conn->scale_percent < 100 || conn->scale_percent > 500))
+        conn->scale_percent = 0;
 
       conn->port = (guint16) g_key_file_get_integer (key_file, group, "port", NULL);
       if (conn->port == 0)
@@ -100,10 +95,8 @@ rc_connection_store_write (RcConnectionStore *store,
       g_key_file_set_string (key_file, group, "drive-path", conn->drive_path != NULL ? conn->drive_path : "");
       g_key_file_set_string (key_file, group, "input-mode",
                              conn->input_mode != NULL ? conn->input_mode : "remote");
-      g_key_file_set_string (key_file, group, "scale-mode",
-                             conn->scale_mode != NULL ? conn->scale_mode : "follow");
-      g_key_file_set_string (key_file, group, "fixed-resolution",
-                             conn->fixed_resolution != NULL ? conn->fixed_resolution : "1920x1080");
+      g_key_file_set_integer (key_file, group, "scale-percent",
+                              conn->scale_percent != 0 ? (gint) conn->scale_percent : 0);
     }
 
   if (g_mkdir_with_parents (dir, 0700) != 0)

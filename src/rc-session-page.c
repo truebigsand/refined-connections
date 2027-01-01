@@ -19,6 +19,7 @@ typedef struct
   GtkWidget *toolbar;
   GtkWidget *fullscreen_button;
   gchar *title;
+  gchar *connection_id;
 
   gboolean use_all_monitors;
   gboolean multi_active;
@@ -43,6 +44,7 @@ rc_session_page_free (gpointer data)
   if (page->close_destroy != NULL)
     page->close_destroy (page->close_data);
   g_free (page->title);
+  g_free (page->connection_id);
   g_free (page);
 }
 
@@ -94,7 +96,7 @@ rc_session_page_update_multi (RcSessionPage *page)
   GPtrArray *entries;
   RcRdpEngine *engine;
 
-  if (!page->use_all_monitors || !rc_session_view_get_resize_remote (page->view))
+  if (!page->use_all_monitors)
     {
       rc_session_page_teardown_multi (page);
       return;
@@ -623,6 +625,34 @@ rc_session_page_get_title (GtkWidget *page_widget)
   g_return_val_if_fail (page != NULL, "");
 
   return page->title;
+}
+
+void
+rc_session_page_set_connection_id (GtkWidget *page_widget,
+                                   const gchar *connection_id)
+{
+  RcSessionPage *page;
+
+  g_return_if_fail (GTK_IS_WIDGET (page_widget));
+
+  page = g_object_get_data (G_OBJECT (page_widget), "rc-session-page");
+  g_return_if_fail (page != NULL);
+
+  g_free (page->connection_id);
+  page->connection_id = g_strdup (connection_id);
+}
+
+const gchar *
+rc_session_page_get_connection_id (GtkWidget *page_widget)
+{
+  RcSessionPage *page;
+
+  g_return_val_if_fail (GTK_IS_WIDGET (page_widget), NULL);
+
+  page = g_object_get_data (G_OBJECT (page_widget), "rc-session-page");
+  g_return_val_if_fail (page != NULL, NULL);
+
+  return page->connection_id;
 }
 
 void

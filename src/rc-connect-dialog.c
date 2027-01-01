@@ -165,13 +165,20 @@ rc_connect_dialog_init (RcConnectDialog *self)
   {
     g_autoptr (GtkStringList) model = gtk_string_list_new (NULL);
 
-    gtk_string_list_append (model, _("Follow Window (Auto Adjust Resolution)"));
-    gtk_string_list_append (model, _("Scale to Fit · 1280×720 (Less Bandwidth)"));
-    gtk_string_list_append (model, _("Scale to Fit · 1600×900"));
-    gtk_string_list_append (model, _("Scale to Fit · 1920×1080"));
-    gtk_string_list_append (model, _("Scale to Fit · 2560×1440"));
+    gtk_string_list_append (model, _("Auto (Follow Window and Display Scaling)"));
+    gtk_string_list_append (model, "100%");
+    gtk_string_list_append (model, "125%");
+    gtk_string_list_append (model, "150%");
+    gtk_string_list_append (model, "175%");
+    gtk_string_list_append (model, "200%");
+    gtk_string_list_append (model, "250%");
+    gtk_string_list_append (model, "300%");
     adw_combo_row_set_model (self->scaling_row, G_LIST_MODEL (model));
     adw_combo_row_set_selected (self->scaling_row, 0);
+    gtk_widget_set_tooltip_text (
+      GTK_WIDGET (self->scaling_row),
+      _("Larger percentages make the remote UI bigger and reduce the transmitted "
+        "resolution (less bandwidth, slightly softer)."));
   }
 }
 
@@ -218,18 +225,16 @@ rc_connect_dialog_new_for_edit (const RcConnection *connection)
   adw_switch_row_set_active (self->local_ime_switch,
                              g_strcmp0 (connection->input_mode, "local") == 0);
   {
+    static const guint values[] = { 0, 100, 125, 150, 175, 200, 250, 300 };
     guint selected = 0;
 
-    if (g_strcmp0 (connection->scale_mode, "fixed") == 0)
+    for (guint i = 1; i < G_N_ELEMENTS (values); i++)
       {
-        if (g_strcmp0 (connection->fixed_resolution, "1280x720") == 0)
-          selected = 1;
-        else if (g_strcmp0 (connection->fixed_resolution, "1600x900") == 0)
-          selected = 2;
-        else if (g_strcmp0 (connection->fixed_resolution, "2560x1440") == 0)
-          selected = 4;
-        else
-          selected = 3;
+        if (values[i] == connection->scale_percent)
+          {
+            selected = i;
+            break;
+          }
       }
     adw_combo_row_set_selected (self->scaling_row, selected);
   }
@@ -362,24 +367,14 @@ rc_connect_dialog_scaling_index (RcConnectDialog *self)
   return selected <= 4 ? selected : 0;
 }
 
-const gchar *
-rc_connect_dialog_get_scale_mode (RcConnectDialog *self)
+guint
+rc_connect_dialog_get_scale_percent (RcConnectDialog *self)
 {
-  g_return_val_if_fail (RC_IS_CONNECT_DIALOG (self), "follow");
+  static const guint values[] = { 0, 100, 125, 150, 175, 200, 250, 300 };
 
-  return rc_connect_dialog_scaling_index (self) == 0 ? "follow" : "fixed";
-}
+  g_return_val_if_fail (RC_IS_CONNECT_DIALOG (self), 0);
 
-const gchar *
-rc_connect_dialog_get_fixed_resolution (RcConnectDialog *self)
-{
-  static const gchar *const resolutions[] = {
-    "1920x1080", "1280x720", "1600x900", "1920x1080", "2560x1440",
-  };
-
-  g_return_val_if_fail (RC_IS_CONNECT_DIALOG (self), "1920x1080");
-
-  return resolutions[rc_connect_dialog_scaling_index (self)];
+  return values[rc_connect_dialog_scaling_index (self)];
 }
 
 void
@@ -418,8 +413,5 @@ rc_connect_dialog_fill_connection (RcConnectDialog *self,
   conn->use_all_monitors = rc_connect_dialog_get_use_all_monitors (self);
   g_free (conn->input_mode);
   conn->input_mode = g_strdup (rc_connect_dialog_get_local_ime (self) ? "local" : "remote");
-  g_free (conn->scale_mode);
-  conn->scale_mode = g_strdup (rc_connect_dialog_get_scale_mode (self));
-  g_free (conn->fixed_resolution);
-  conn->fixed_resolution = g_strdup (rc_connect_dialog_get_fixed_resolution (self));
+  conn->scale_percent = rc_connect_dialog_get_scale_percent (self);
 }

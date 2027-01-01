@@ -321,21 +321,15 @@ msgid "Scaling"
 msgstr "缩放"
 
 #: src/rc-connect-dialog.c
-msgid "Follow Window (Auto Adjust Resolution)"
-msgstr "跟随窗口（自动调整分辨率）"
+msgid "Auto (Follow Window and Display Scaling)"
+msgstr "自动（跟随窗口与本机显示缩放）"
 
 #: src/rc-connect-dialog.c
-msgid "Scale to Fit · 1280×720 (Less Bandwidth)"
-msgstr "缩放显示 · 1280×720（省流量）"
+msgid ""
+"Larger percentages make the remote UI bigger and reduce the transmitted "
+"resolution (less bandwidth, slightly softer)."
+msgstr "百分比越大，远端界面显示越大、传输分辨率越低（更省流量，画面略软）。"
 
-#: src/rc-connect-dialog.c
-msgid "Scale to Fit · 1600×900"
-msgstr "缩放显示 · 1600×900"
-
-#: src/rc-connect-dialog.c
-msgid "Scale to Fit · 1920×1080"
-msgstr "缩放显示 · 1920×1080"
-
-#: src/rc-connect-dialog.c
-msgid "Scale to Fit · 2560×1440"
-msgstr "缩放显示 · 2560×1440"
+#: src/rc-window.c
+msgid "Connection Settings"
+msgstr "连接设置"

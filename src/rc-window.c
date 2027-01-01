@@ -9,7 +9,6 @@
 #include "rc-credential-store.h"
 #include "rc-gnome-import.h"
 #include "rc-session-page.h"
-#include "rdp/rdp-layout.h"
 #include "rc-window.h"
 
 struct _RcWindow
@@ -64,10 +63,13 @@ rc_window_update_main_page (RcWindow *self)
     gtk_stack_set_visible_child_name (self->stack, "empty");
 }
 
+static void rc_window_update_menu (RcWindow *self);
+
 static void
 rc_window_open_session (RcWindow           *self,
                         const RcRdpOptions *options,
-                        const gchar        *title)
+                        const gchar        *title,
+                        const gchar        *connection_id)
 {
   GtkWidget *page_widget;
   AdwTabPage *page;
@@ -75,6 +77,7 @@ rc_window_open_session (RcWindow           *self,
   page_widget = rc_session_page_new (options, title);
   if (page_widget == NULL)
     return;
+  rc_session_page_set_connection_id (page_widget, connection_id);
 
   page = adw_tab_view_append (self->tab_view, page_widget);
   adw_tab_page_set_title (page, rc_session_page_get_title (page_widget));
@@ -84,6 +87,7 @@ rc_window_open_session (RcWindow           *self,
 
   rc_window_update_main_page (self);
   adw_tab_view_set_selected_page (self->tab_view, page);
+  rc_window_update_menu (self);
 }
 
 static void
@@ -108,22 +112,7 @@ rc_window_connect_connection (RcWindow     *self,
   options.scale_percent = 100;
   options.width = 1920;
   options.height = 1080;
-  options.resize_remote = TRUE;
-  options.fixed_width = 1920;
-  options.fixed_height = 1080;
-  if (g_strcmp0 (conn->scale_mode, "fixed") == 0 && conn->fixed_resolution != NULL)
-    {
-      guint fw = 0, fh = 0;
-
-      if (sscanf (conn->fixed_resolution, "%ux%u", &fw, &fh) == 2 &&
-          fw >= RC_RDP_MIN_DIMENSION && fh >= RC_RDP_MIN_DIMENSION &&
-          fw <= RC_RDP_MAX_DIMENSION && fh <= RC_RDP_MAX_DIMENSION)
-        {
-          options.resize_remote = FALSE;
-          options.fixed_width = fw;
-          options.fixed_height = fh;
-        }
-    }
+  options.display_scale_percent = conn->scale_percent;
 
   if (password_override != NULL && password_override[0] != '\0')
     password = g_strdup (password_override);
@@ -133,7 +122,7 @@ rc_window_connect_connection (RcWindow     *self,
     password = g_strdup ("");
   options.password = g_steal_pointer (&password);
 
-  rc_window_open_session (self, &options, rc_connection_get_display_name (conn));
+  rc_window_open_session (self, &options, rc_connection_get_display_name (conn), conn->id);
 
   rc_rdp_options_clear (&options);
 }
@@ -264,15 +253,14 @@ rc_window_edit_accepted (RcConnectDialog *dialog,
     g_warning ("Failed to save connection: %s", error->message);
 
   rc_window_rebuild_connection_list (self);
+  rc_window_update_menu (self);
   adw_dialog_close (ADW_DIALOG (dialog));
 }
 
 static void
-rc_window_edit_clicked (GtkButton *button,
-                        gpointer   user_data)
+rc_window_edit_connection (RcWindow    *self,
+                           const gchar *id)
 {
-  RcWindow *self = RC_WINDOW (user_data);
-  const gchar *id = g_object_get_data (G_OBJECT (button), "rc-connection-id");
   RcConnection *conn;
   RcConnectDialog *dialog;
 
@@ -287,6 +275,16 @@ rc_window_edit_clicked (GtkButton *button,
   g_signal_connect (dialog, "accepted",
                     G_CALLBACK (rc_window_edit_accepted), self);
   adw_dialog_present (ADW_DIALOG (dialog), GTK_WIDGET (self));
+}
+
+static void
+rc_window_edit_clicked (GtkButton *button,
+                        gpointer   user_data)
+{
+  RcWindow *self = RC_WINDOW (user_data);
+  const gchar *id = g_object_get_data (G_OBJECT (button), "rc-connection-id");
+
+  rc_window_edit_connection (self, id);
 }
 
 static GtkWidget *
@@ -437,6 +435,101 @@ rc_window_new_connection_action (GtkWidget  *widget,
 }
 
 static void
+rc_window_edit_current_connection_action (GtkWidget  *widget,
+                                          const char *action_name,
+                                          GVariant   *parameter)
+{
+  RcWindow *self = RC_WINDOW (widget);
+  AdwTabPage *selected = adw_tab_view_get_selected_page (self->tab_view);
+  GtkWidget *child = selected != NULL ? adw_tab_page_get_child (selected) : NULL;
+  const gchar *id = child != NULL ? rc_session_page_get_connection_id (child) : NULL;
+
+  (void) action_name;
+  (void) parameter;
+
+  if (id != NULL)
+    rc_window_edit_connection (self, id);
+}
+
+static void
+rc_window_menu_button_clicked (GtkButton *button,
+                               gpointer   user_data)
+{
+  GtkWidget *popover = gtk_widget_get_ancestor (GTK_WIDGET (button), GTK_TYPE_POPOVER);
+
+  (void) user_data;
+
+  if (popover != NULL)
+    gtk_popover_popdown (GTK_POPOVER (popover));
+}
+
+static gboolean
+rc_window_current_connection_id (RcWindow     *self,
+                                 const gchar **out_id)
+{
+  AdwTabPage *selected = adw_tab_view_get_selected_page (self->tab_view);
+  GtkWidget *child = selected != NULL ? adw_tab_page_get_child (selected) : NULL;
+  const gchar *id = NULL;
+  const gchar *page_name = gtk_stack_get_visible_child_name (self->stack);
+
+  if (child != NULL && g_strcmp0 (page_name, "sessions") == 0)
+    id = rc_session_page_get_connection_id (child);
+
+  if (id == NULL || id[0] == '\0')
+    return FALSE;
+
+  *out_id = id;
+  return TRUE;
+}
+
+static void
+rc_window_menu_sync (RcWindow  *self,
+                     GObject   *object,
+                     GParamSpec *pspec)
+{
+  (void) object;
+  (void) pspec;
+
+  rc_window_update_menu (self);
+}
+
+static void
+rc_window_update_menu (RcWindow *self)
+{
+  GtkWidget *popover;
+  GtkWidget *box;
+  GtkWidget *button;
+  const gchar *connection_id = NULL;
+  gboolean in_session = rc_window_current_connection_id (self, &connection_id);
+
+  if (self->menu_button == NULL || self->store == NULL)
+    return;
+
+  popover = gtk_popover_new ();
+  box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+
+  if (in_session)
+    {
+      button = gtk_button_new_with_label (_("Connection Settings"));
+      gtk_actionable_set_action_name (GTK_ACTIONABLE (button), "edit-current-connection");
+      gtk_widget_set_tooltip_text (GTK_WIDGET (self->menu_button), _("Connection Settings"));
+    }
+  else
+    {
+      button = gtk_button_new_with_label (_("Import from gnome-connections"));
+      gtk_actionable_set_action_name (GTK_ACTIONABLE (button), "import-connections");
+      gtk_widget_set_tooltip_text (GTK_WIDGET (self->menu_button), _("Main Menu"));
+    }
+
+  gtk_widget_add_css_class (button, "flat");
+  g_signal_connect (button, "clicked",
+                    G_CALLBACK (rc_window_menu_button_clicked), NULL);
+  gtk_box_append (GTK_BOX (box), button);
+  gtk_popover_set_child (GTK_POPOVER (popover), box);
+  gtk_menu_button_set_popover (self->menu_button, popover);
+}
+
+static void
 rc_window_run_import (RcWindow *self,
                       gboolean  interactive)
 {
@@ -497,18 +590,6 @@ rc_window_import_connections_action (GtkWidget  *widget,
   rc_window_run_import (RC_WINDOW (widget), TRUE);
 }
 
-static void
-rc_window_import_button_clicked (GtkButton *button,
-                                 gpointer   user_data)
-{
-  GtkWidget *popover = gtk_widget_get_ancestor (GTK_WIDGET (button), GTK_TYPE_POPOVER);
-
-  (void) user_data;
-
-  if (popover != NULL)
-    gtk_popover_popdown (GTK_POPOVER (popover));
-}
-
 /* ------------------------------------------------------------------------- */
 /* Window callbacks                                                          */
 /* ------------------------------------------------------------------------- */
@@ -537,10 +618,14 @@ rc_window_page_detached (AdwTabView *tab_view,
 {
   RcWindow *self = RC_WINDOW (user_data);
 
-  (void) tab_view;
   (void) page;
 
+  if (adw_tab_view_get_n_pages (tab_view) == 0 &&
+      gtk_window_is_fullscreen (GTK_WINDOW (self)))
+    gtk_window_unfullscreen (GTK_WINDOW (self));
+
   rc_window_update_main_page (self);
+  rc_window_update_menu (self);
 }
 
 static void
@@ -613,6 +698,8 @@ rc_window_class_init (RcWindowClass *klass)
                                    rc_window_new_connection_action);
   gtk_widget_class_install_action (widget_class, "import-connections", NULL,
                                    rc_window_import_connections_action);
+  gtk_widget_class_install_action (widget_class, "edit-current-connection", NULL,
+                                   rc_window_edit_current_connection_action);
 }
 
 static void
@@ -639,20 +726,6 @@ rc_window_init (RcWindow *self)
   g_signal_connect_object (self, "close-request",
                            G_CALLBACK (rc_window_close_request), settings, 0);
 
-  {
-    GtkWidget *popover = gtk_popover_new ();
-    GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-    GtkWidget *import_button = gtk_button_new_with_label (_("Import from gnome-connections"));
-
-    gtk_widget_add_css_class (import_button, "flat");
-    gtk_actionable_set_action_name (GTK_ACTIONABLE (import_button), "import-connections");
-    g_signal_connect (import_button, "clicked",
-                      G_CALLBACK (rc_window_import_button_clicked), NULL);
-    gtk_box_append (GTK_BOX (box), import_button);
-    gtk_popover_set_child (GTK_POPOVER (popover), box);
-    gtk_menu_button_set_popover (self->menu_button, popover);
-  }
-
   self->store = rc_connection_store_new ();
   if (!g_settings_get_boolean (settings, "imported-from-gnome-connections"))
     {
@@ -660,6 +733,12 @@ rc_window_init (RcWindow *self)
       g_settings_set_boolean (settings, "imported-from-gnome-connections", TRUE);
     }
   rc_window_rebuild_connection_list (self);
+
+  g_signal_connect_object (self->stack, "notify::visible-child-name",
+                           G_CALLBACK (rc_window_menu_sync), self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (self->tab_view, "notify::selected-page",
+                           G_CALLBACK (rc_window_menu_sync), self, G_CONNECT_SWAPPED);
+  rc_window_update_menu (self);
 }
 
 RcWindow *

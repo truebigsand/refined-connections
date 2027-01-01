@@ -87,9 +87,7 @@ rc_session_view_copy_options (RcSessionView      *self,
   self->options.audio_input = src->audio_input;
   self->options.use_all_monitors = src->use_all_monitors;
   self->options.local_ime = src->local_ime;
-  self->options.resize_remote = src->resize_remote;
-  self->options.fixed_width = src->fixed_width;
-  self->options.fixed_height = src->fixed_height;
+  self->options.display_scale_percent = src->display_scale_percent;
 
   self->options.host = g_strdup (src->host);
   self->options.username = g_strdup (src->username);
@@ -444,34 +442,50 @@ rc_session_view_stop_engine (RcSessionView *self)
   g_object_unref (engine);
 }
 
+/* Computes the remote desktop layout for the given widget size.
+ * Auto mode renders at window physical pixels with the monitor's fractional
+ * scale as remote DPI (crisp). A custom display scale S behaves like DPI
+ * scaling: remote resolution = physical pixels * 100 / S (fewer transmitted
+ * pixels, more bandwidth saved for larger S) and the view scales it up by
+ * S / 100 locally while the remote runs at 100% DPI. */
+static void
+rc_session_view_compute_layout (RcSessionView *self,
+                                int            width,
+                                int            height,
+                                RcRdpLayout   *layout)
+{
+  gdouble monitor_scale = rc_session_view_monitor_scale (self);
+  guint custom = self->options.display_scale_percent;
+  gdouble pixels_per_logical;
+  guint remote_dpi;
+
+  if (custom >= 100 && custom <= 500)
+    {
+      pixels_per_logical = monitor_scale * 100.0 / (gdouble) custom;
+      remote_dpi = 100;
+    }
+  else
+    {
+      pixels_per_logical = monitor_scale;
+      remote_dpi = (guint) lround (monitor_scale * 100.0);
+    }
+
+  rc_rdp_layout_single (layout, (gint) lround (width * pixels_per_logical),
+                        (gint) lround (height * pixels_per_logical),
+                        (gint) remote_dpi);
+}
+
 static void
 rc_session_view_update_initial_options (RcSessionView *self)
 {
   int width = gtk_widget_get_width (GTK_WIDGET (self));
   int height = gtk_widget_get_height (GTK_WIDGET (self));
-  gdouble scale;
   RcRdpLayout layout;
-
-  if (!self->options.resize_remote)
-    {
-      guint32 fw = self->options.fixed_width != 0 ? self->options.fixed_width : 1920;
-      guint32 fh = self->options.fixed_height != 0 ? self->options.fixed_height : 1080;
-
-      self->options.width = rc_rdp_round_even ((gint) fw, RC_RDP_MIN_DIMENSION,
-                                               RC_RDP_MAX_DIMENSION);
-      self->options.height = rc_rdp_round_even ((gint) fh, RC_RDP_MIN_DIMENSION,
-                                                RC_RDP_MAX_DIMENSION);
-      self->options.scale_percent = 100;
-      return;
-    }
 
   if (width <= 0 || height <= 0)
     return;
 
-  scale = rc_session_view_monitor_scale (self);
-  rc_rdp_layout_single (&layout, (gint) lround (width * scale),
-                        (gint) lround (height * scale),
-                        (gint) lround (scale * 100.0));
+  rc_session_view_compute_layout (self, width, height, &layout);
   self->options.width = layout.monitors[0].width;
   self->options.height = layout.monitors[0].height;
   self->options.scale_percent = layout.monitors[0].scale_percent;
@@ -560,25 +574,20 @@ rc_session_view_layout_timeout (gpointer user_data)
   RcSessionView *self = RC_SESSION_VIEW (user_data);
   int width = gtk_widget_get_width (GTK_WIDGET (self));
   int height = gtk_widget_get_height (GTK_WIDGET (self));
-  gdouble scale;
   RcRdpLayout layout;
 
   self->layout_timeout_id = 0;
 
   if (self->multi_mode || self->secondary || self->engine == NULL)
     return G_SOURCE_REMOVE;
-  if (!self->options.resize_remote)
-    return G_SOURCE_REMOVE;
   if (width <= 0 || height <= 0)
     return G_SOURCE_REMOVE;
 
-  scale = rc_session_view_monitor_scale (self);
-  rc_rdp_layout_single (&layout, (gint) lround (width * scale),
-                        (gint) lround (height * scale),
-                        (gint) lround (scale * 100.0));
-  g_debug ("Request layout %ux%u@%u%% (widget %dx%d, scale %.3f)",
+  rc_session_view_compute_layout (self, width, height, &layout);
+  g_debug ("Request layout %ux%u@%u%% (widget %dx%d, monitor scale %.3f, display scale %u)",
            layout.monitors[0].width, layout.monitors[0].height,
-           layout.monitors[0].scale_percent, width, height, scale);
+           layout.monitors[0].scale_percent, width, height,
+           rc_session_view_monitor_scale (self), self->options.display_scale_percent);
   self->options.width = layout.monitors[0].width;
   self->options.height = layout.monitors[0].height;
   self->options.scale_percent = layout.monitors[0].scale_percent;
@@ -590,7 +599,7 @@ rc_session_view_layout_timeout (gpointer user_data)
 static void
 rc_session_view_schedule_layout (RcSessionView *self)
 {
-  if (self->multi_mode || self->secondary || !self->options.resize_remote)
+  if (self->multi_mode || self->secondary)
     return;
 
   g_clear_handle_id (&self->layout_timeout_id, g_source_remove);
@@ -625,7 +634,7 @@ rc_session_view_size_allocate (GtkWidget *widget,
           rc_rdp_layout_single (&layout, self->options.width, self->options.height,
                                 self->options.scale_percent);
           rc_session_view_start_engine (self);
-          if (self->engine != NULL && self->options.resize_remote)
+          if (self->engine != NULL)
             rc_rdp_engine_request_layout (self->engine, &layout);
         }
       return;
@@ -1314,7 +1323,7 @@ rc_session_view_reconnect (RcSessionView *self)
   gtk_widget_queue_draw (GTK_WIDGET (self));
   rc_session_view_update_initial_options (self);
   rc_session_view_start_engine (self);
-  if (self->engine != NULL && self->options.resize_remote)
+  if (self->engine != NULL)
     {
       RcRdpLayout layout;
 
@@ -1367,13 +1376,6 @@ rc_session_view_get_engine (RcSessionView *self)
   return self->engine;
 }
 
-gboolean
-rc_session_view_get_resize_remote (RcSessionView *self)
-{
-  g_return_val_if_fail (RC_IS_SESSION_VIEW (self), TRUE);
-
-  return self->options.resize_remote;
-}
 
 RcSessionView *
 rc_session_view_new_secondary (RcRdpEngine *engine,
