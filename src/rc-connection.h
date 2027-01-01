@@ -20,6 +20,8 @@ typedef struct
   gboolean audio_input;
   gchar *drive_path;
   gchar *input_mode; /* "remote" (default) or "local" */
+  gchar *scale_mode; /* "follow" (default) or "fixed" */
+  gchar *fixed_resolution; /* "WIDTHxHEIGHT" when scale_mode is fixed */
 } RcConnection;
 
 RcConnection *rc_connection_new (void);

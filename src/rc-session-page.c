@@ -94,7 +94,7 @@ rc_session_page_update_multi (RcSessionPage *page)
   GPtrArray *entries;
   RcRdpEngine *engine;
 
-  if (!page->use_all_monitors)
+  if (!page->use_all_monitors || !rc_session_view_get_resize_remote (page->view))
     {
       rc_session_page_teardown_multi (page);
       return;

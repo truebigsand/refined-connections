@@ -21,6 +21,7 @@ struct _RcConnectDialog
   AdwSwitchRow *audio_input_switch;
   AdwSwitchRow *all_monitors_switch;
   AdwSwitchRow *local_ime_switch;
+  AdwComboRow *scaling_row;
   AdwEntryRow *drive_row;
   GtkButton *connect_button;
   GtkButton *cancel_button;
@@ -128,6 +129,7 @@ rc_connect_dialog_class_init (RcConnectDialogClass *klass)
   gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, audio_input_switch);
   gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, all_monitors_switch);
   gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, local_ime_switch);
+  gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, scaling_row);
   gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, drive_row);
   gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, connect_button);
   gtk_widget_class_bind_template_child (widget_class, RcConnectDialog, cancel_button);
@@ -159,6 +161,18 @@ rc_connect_dialog_init (RcConnectDialog *self)
                     G_CALLBACK (rc_connect_dialog_entry_activated), self);
   g_signal_connect (self->domain_row, "entry-activated",
                     G_CALLBACK (rc_connect_dialog_entry_activated), self);
+
+  {
+    g_autoptr (GtkStringList) model = gtk_string_list_new (NULL);
+
+    gtk_string_list_append (model, _("Follow Window (Auto Adjust Resolution)"));
+    gtk_string_list_append (model, _("Scale to Fit · 1280×720 (Less Bandwidth)"));
+    gtk_string_list_append (model, _("Scale to Fit · 1600×900"));
+    gtk_string_list_append (model, _("Scale to Fit · 1920×1080"));
+    gtk_string_list_append (model, _("Scale to Fit · 2560×1440"));
+    adw_combo_row_set_model (self->scaling_row, G_LIST_MODEL (model));
+    adw_combo_row_set_selected (self->scaling_row, 0);
+  }
 }
 
 RcConnectDialog *
@@ -203,6 +217,22 @@ rc_connect_dialog_new_for_edit (const RcConnection *connection)
   adw_switch_row_set_active (self->all_monitors_switch, connection->use_all_monitors);
   adw_switch_row_set_active (self->local_ime_switch,
                              g_strcmp0 (connection->input_mode, "local") == 0);
+  {
+    guint selected = 0;
+
+    if (g_strcmp0 (connection->scale_mode, "fixed") == 0)
+      {
+        if (g_strcmp0 (connection->fixed_resolution, "1280x720") == 0)
+          selected = 1;
+        else if (g_strcmp0 (connection->fixed_resolution, "1600x900") == 0)
+          selected = 2;
+        else if (g_strcmp0 (connection->fixed_resolution, "2560x1440") == 0)
+          selected = 4;
+        else
+          selected = 3;
+      }
+    adw_combo_row_set_selected (self->scaling_row, selected);
+  }
   gtk_editable_set_text (GTK_EDITABLE (self->drive_row),
                          connection->drive_path != NULL ? connection->drive_path : "");
 
@@ -324,6 +354,34 @@ rc_connect_dialog_get_local_ime (RcConnectDialog *self)
   return adw_switch_row_get_active (self->local_ime_switch);
 }
 
+static guint
+rc_connect_dialog_scaling_index (RcConnectDialog *self)
+{
+  guint selected = adw_combo_row_get_selected (self->scaling_row);
+
+  return selected <= 4 ? selected : 0;
+}
+
+const gchar *
+rc_connect_dialog_get_scale_mode (RcConnectDialog *self)
+{
+  g_return_val_if_fail (RC_IS_CONNECT_DIALOG (self), "follow");
+
+  return rc_connect_dialog_scaling_index (self) == 0 ? "follow" : "fixed";
+}
+
+const gchar *
+rc_connect_dialog_get_fixed_resolution (RcConnectDialog *self)
+{
+  static const gchar *const resolutions[] = {
+    "1920x1080", "1280x720", "1600x900", "1920x1080", "2560x1440",
+  };
+
+  g_return_val_if_fail (RC_IS_CONNECT_DIALOG (self), "1920x1080");
+
+  return resolutions[rc_connect_dialog_scaling_index (self)];
+}
+
 void
 rc_connect_dialog_fill_connection (RcConnectDialog *self,
                                    RcConnection    *conn)
@@ -360,4 +418,8 @@ rc_connect_dialog_fill_connection (RcConnectDialog *self,
   conn->use_all_monitors = rc_connect_dialog_get_use_all_monitors (self);
   g_free (conn->input_mode);
   conn->input_mode = g_strdup (rc_connect_dialog_get_local_ime (self) ? "local" : "remote");
+  g_free (conn->scale_mode);
+  conn->scale_mode = g_strdup (rc_connect_dialog_get_scale_mode (self));
+  g_free (conn->fixed_resolution);
+  conn->fixed_resolution = g_strdup (rc_connect_dialog_get_fixed_resolution (self));
 }

@@ -21,6 +21,9 @@ typedef struct
   guint32 scale_percent;
   gboolean use_all_monitors;
   gboolean local_ime;
+  gboolean resize_remote; /* TRUE: follow window; FALSE: fixed remote resolution */
+  guint32 fixed_width;
+  guint32 fixed_height;
 
   /* Channel options (used from milestone 4 on) */
   gboolean redirect_clipboard;

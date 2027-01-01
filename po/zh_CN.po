@@ -311,3 +311,31 @@ msgstr "确定"
 #: src/rc-session-page.c
 msgid "Exit Fullscreen"
 msgstr "退出全屏"
+
+#: data/ui/rc-connect-dialog.ui
+msgid "Display"
+msgstr "显示"
+
+#: data/ui/rc-connect-dialog.ui
+msgid "Scaling"
+msgstr "缩放"
+
+#: src/rc-connect-dialog.c
+msgid "Follow Window (Auto Adjust Resolution)"
+msgstr "跟随窗口（自动调整分辨率）"
+
+#: src/rc-connect-dialog.c
+msgid "Scale to Fit · 1280×720 (Less Bandwidth)"
+msgstr "缩放显示 · 1280×720（省流量）"
+
+#: src/rc-connect-dialog.c
+msgid "Scale to Fit · 1600×900"
+msgstr "缩放显示 · 1600×900"
+
+#: src/rc-connect-dialog.c
+msgid "Scale to Fit · 1920×1080"
+msgstr "缩放显示 · 1920×1080"
+
+#: src/rc-connect-dialog.c
+msgid "Scale to Fit · 2560×1440"
+msgstr "缩放显示 · 2560×1440"

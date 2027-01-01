@@ -5,7 +5,7 @@
   <template class="RcConnectDialog" parent="AdwDialog">
     <property name="title" translatable="yes">New Connection</property>
     <property name="content-width">480</property>
-    <property name="content-height">620</property>
+    <property name="content-height">680</property>
     <child>
       <object class="AdwToolbarView">
         <child type="top">
@@ -70,6 +70,16 @@
                 <child>
                   <object class="AdwEntryRow" id="domain_row">
                     <property name="title" translatable="yes">Domain (optional)</property>
+                  </object>
+                </child>
+              </object>
+            </child>
+            <child>
+              <object class="AdwPreferencesGroup">
+                <property name="title" translatable="yes">Display</property>
+                <child>
+                  <object class="AdwComboRow" id="scaling_row">
+                    <property name="title" translatable="yes">Scaling</property>
                   </object>
                 </child>
               </object>

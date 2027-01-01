@@ -9,6 +9,7 @@
 #include "rc-credential-store.h"
 #include "rc-gnome-import.h"
 #include "rc-session-page.h"
+#include "rdp/rdp-layout.h"
 #include "rc-window.h"
 
 struct _RcWindow
@@ -107,6 +108,22 @@ rc_window_connect_connection (RcWindow     *self,
   options.scale_percent = 100;
   options.width = 1920;
   options.height = 1080;
+  options.resize_remote = TRUE;
+  options.fixed_width = 1920;
+  options.fixed_height = 1080;
+  if (g_strcmp0 (conn->scale_mode, "fixed") == 0 && conn->fixed_resolution != NULL)
+    {
+      guint fw = 0, fh = 0;
+
+      if (sscanf (conn->fixed_resolution, "%ux%u", &fw, &fh) == 2 &&
+          fw >= RC_RDP_MIN_DIMENSION && fh >= RC_RDP_MIN_DIMENSION &&
+          fw <= RC_RDP_MAX_DIMENSION && fh <= RC_RDP_MAX_DIMENSION)
+        {
+          options.resize_remote = FALSE;
+          options.fixed_width = fw;
+          options.fixed_height = fh;
+        }
+    }
 
   if (password_override != NULL && password_override[0] != '\0')
     password = g_strdup (password_override);

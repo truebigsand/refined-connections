@@ -32,6 +32,7 @@ void rc_session_view_set_region (RcSessionView *self,
                                  guint32        height);
 void rc_session_view_request_single_layout (RcSessionView *self);
 RcRdpEngine *rc_session_view_get_engine (RcSessionView *self);
+gboolean rc_session_view_get_resize_remote (RcSessionView *self);
 
 void rc_session_view_set_local_ime (RcSessionView *self, gboolean enabled);
 gboolean rc_session_view_get_local_ime (RcSessionView *self);

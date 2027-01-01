@@ -87,6 +87,9 @@ rc_session_view_copy_options (RcSessionView      *self,
   self->options.audio_input = src->audio_input;
   self->options.use_all_monitors = src->use_all_monitors;
   self->options.local_ime = src->local_ime;
+  self->options.resize_remote = src->resize_remote;
+  self->options.fixed_width = src->fixed_width;
+  self->options.fixed_height = src->fixed_height;
 
   self->options.host = g_strdup (src->host);
   self->options.username = g_strdup (src->username);
@@ -449,6 +452,19 @@ rc_session_view_update_initial_options (RcSessionView *self)
   gdouble scale;
   RcRdpLayout layout;
 
+  if (!self->options.resize_remote)
+    {
+      guint32 fw = self->options.fixed_width != 0 ? self->options.fixed_width : 1920;
+      guint32 fh = self->options.fixed_height != 0 ? self->options.fixed_height : 1080;
+
+      self->options.width = rc_rdp_round_even ((gint) fw, RC_RDP_MIN_DIMENSION,
+                                               RC_RDP_MAX_DIMENSION);
+      self->options.height = rc_rdp_round_even ((gint) fh, RC_RDP_MIN_DIMENSION,
+                                                RC_RDP_MAX_DIMENSION);
+      self->options.scale_percent = 100;
+      return;
+    }
+
   if (width <= 0 || height <= 0)
     return;
 
@@ -551,6 +567,8 @@ rc_session_view_layout_timeout (gpointer user_data)
 
   if (self->multi_mode || self->secondary || self->engine == NULL)
     return G_SOURCE_REMOVE;
+  if (!self->options.resize_remote)
+    return G_SOURCE_REMOVE;
   if (width <= 0 || height <= 0)
     return G_SOURCE_REMOVE;
 
@@ -572,7 +590,7 @@ rc_session_view_layout_timeout (gpointer user_data)
 static void
 rc_session_view_schedule_layout (RcSessionView *self)
 {
-  if (self->multi_mode || self->secondary)
+  if (self->multi_mode || self->secondary || !self->options.resize_remote)
     return;
 
   g_clear_handle_id (&self->layout_timeout_id, g_source_remove);
@@ -607,7 +625,7 @@ rc_session_view_size_allocate (GtkWidget *widget,
           rc_rdp_layout_single (&layout, self->options.width, self->options.height,
                                 self->options.scale_percent);
           rc_session_view_start_engine (self);
-          if (self->engine != NULL)
+          if (self->engine != NULL && self->options.resize_remote)
             rc_rdp_engine_request_layout (self->engine, &layout);
         }
       return;
@@ -1296,7 +1314,7 @@ rc_session_view_reconnect (RcSessionView *self)
   gtk_widget_queue_draw (GTK_WIDGET (self));
   rc_session_view_update_initial_options (self);
   rc_session_view_start_engine (self);
-  if (self->engine != NULL)
+  if (self->engine != NULL && self->options.resize_remote)
     {
       RcRdpLayout layout;
 
@@ -1347,6 +1365,14 @@ rc_session_view_get_engine (RcSessionView *self)
   g_return_val_if_fail (RC_IS_SESSION_VIEW (self), NULL);
 
   return self->engine;
+}
+
+gboolean
+rc_session_view_get_resize_remote (RcSessionView *self)
+{
+  g_return_val_if_fail (RC_IS_SESSION_VIEW (self), TRUE);
+
+  return self->options.resize_remote;
 }
 
 RcSessionView *
